@@ -253,6 +253,11 @@ check_PROGRAMS += test-library-examples
 test_library_examples_SOURCES = valuation/testLibraryExamples.cpp
 TESTS += test-library-examples
 
+#Cone files in the text and binary encodings.
+check_PROGRAMS += test-cone-file-encoding
+test_cone_file_encoding_SOURCES = test-cone-file-encoding.cpp
+TESTS += test-cone-file-encoding
+
 ### test-library-examples bleeds lots of temporary files and result files into the current directory.
 ### Delete them.
 DISTCLEANFILES = 								\

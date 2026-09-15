@@ -21,6 +21,8 @@
 */
 
 #include <stdlib.h>
+#include <climits>
+#include <limits>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -538,6 +540,282 @@ readConeFromFile(istream &in)
   if (!look_for_capturing_determinant(in, "Facets:", cone->determinant))
     return NULL;
   cone->facets = readListVector(in);
+  return cone;
+}
+
+/* ----------------------------------------------------------------- */
+/**
+ * The binary encoding of a cone record.
+ *
+ * varint   unsigned LEB128: 7 bits per byte, least significant first, the
+ *          high bit set on every byte but the last.
+ * integer  varint (NumBytes(|x|) << 1 | sign), then |x| in base 256, least
+ *          significant byte first (BytesFromZZ).  Zero is the single byte 0.
+ * vector   varint length, then that many integers.
+ * list     varint count, then that many vectors; 0 is the empty list.
+ *
+ * A cone is the byte 'C' followed by the fields printConeToFile writes, in the
+ * same order: coefficient (integer), vertex numerators (vector), vertex
+ * denominators (vector), extreme rays (list), determinant (integer), facets
+ * (list), dual determinant (integer), lattice points (list).  The byte 'E'
+ * ends the list of cones.
+ */
+
+static const char binary_cone_tag = 'C';
+static const char binary_end_tag = 'E';
+
+/* Refused before anything is allocated: only a corrupt file claims these. */
+static const unsigned long binary_max_integer_bytes = 1UL << 24;
+static const unsigned long binary_max_vector_length = 1UL << 20;
+
+static void
+binary_parse_error(const string &what)
+{
+  cerr << "Malformed binary cone data: " << what << "." << endl;
+  THROW_LATTE(LattException::fe_Parse, 0);
+}
+
+static void
+writeVarint(ostream &out, unsigned long value)
+{
+  while (value >= 0x80) {
+    out.put((char) ((value & 0x7f) | 0x80));
+    value >>= 7;
+  }
+  out.put((char) value);
+}
+
+static unsigned long
+readVarint(istream &in)
+{
+  unsigned long value = 0;
+  int shift = 0;
+  for (;;) {
+    int c = in.get();
+    if (c == istream::traits_type::eof())
+      binary_parse_error("the data ends in the middle of a record");
+    unsigned long bits = (unsigned long) (c & 0x7f);
+    if (shift >= numeric_limits<unsigned long>::digits
+	|| ((bits << shift) >> shift) != bits)
+      binary_parse_error("a length does not fit in an unsigned long");
+    value |= bits << shift;
+    if ((c & 0x80) == 0) return value;
+    shift += 7;
+  }
+}
+
+static void
+writeInteger(ostream &out, const ZZ &x)
+{
+  long n = NumBytes(x);
+  writeVarint(out, ((unsigned long) n << 1) | (sign(x) < 0 ? 1 : 0));
+  if (n == 0) return;
+  unsigned char small[64];
+  vector<unsigned char> large;
+  unsigned char *bytes = small;
+  if (n > (long) sizeof(small)) {
+    large.resize(n);
+    bytes = &large[0];
+  }
+  BytesFromZZ(bytes, x, n);
+  out.write((const char *) bytes, n);
+}
+
+static void
+readInteger(istream &in, ZZ &x)
+{
+  unsigned long header = readVarint(in);
+  unsigned long n = header >> 1;
+  bool negative = (header & 1) != 0;
+  if (n > binary_max_integer_bytes) {
+    ostringstream what;
+    what << "an integer claims to be " << n << " bytes long";
+    binary_parse_error(what.str());
+  }
+  if (n == 0) {
+    if (negative) binary_parse_error("an integer is a negative zero");
+    clear(x);
+    return;
+  }
+  unsigned char small[64];
+  vector<unsigned char> large;
+  unsigned char *bytes = small;
+  if (n > sizeof(small)) {
+    large.resize(n);
+    bytes = &large[0];
+  }
+  in.read((char *) bytes, n);
+  if ((unsigned long) in.gcount() != n)
+    binary_parse_error("the data ends in the middle of a record");
+  ZZFromBytes(x, bytes, n);
+  if (negative) {
+    if (IsZero(x)) binary_parse_error("an integer is a negative zero");
+    NTL::negate(x, x);
+  }
+}
+
+static void
+writeVector(ostream &out, const vec_ZZ &v)
+{
+  writeVarint(out, v.length());
+  for (long i = 0; i < v.length(); i++)
+    writeInteger(out, v[i]);
+}
+
+static void
+readVector(istream &in, vec_ZZ &v)
+{
+  unsigned long n = readVarint(in);
+  if (n > binary_max_vector_length) {
+    ostringstream what;
+    what << "a vector claims to have " << n << " entries";
+    binary_parse_error(what.str());
+  }
+  v.SetLength(n);
+  for (unsigned long i = 0; i < n; i++)
+    readInteger(in, v[i]);
+}
+
+static void
+writeBinaryListVector(ostream &out, listVector *list, int numOfVars)
+{
+  writeVarint(out, lengthListVector(list));
+  for (; list != NULL; list = list->rest) {
+    assert(list->first.length() == numOfVars);
+    writeVector(out, list->first);
+  }
+}
+
+/* Every vector of a cone lives in the same ambient dimension.  DIMENSION is
+   -1 until the first vector fixes it. */
+static void
+checkVectorDimension(long length, long &dimension)
+{
+  if (dimension < 0) {
+    dimension = length;
+    return;
+  }
+  if (length != dimension) {
+    ostringstream what;
+    what << "a cone mixes vectors of dimension " << dimension << " and "
+	 << length;
+    binary_parse_error(what.str());
+  }
+}
+
+static listVector *
+readBinaryListVector(istream &in, long &dimension)
+{
+  unsigned long count = readVarint(in);
+  listVector *result = NULL;
+  listVector **end_p = &result;
+  try {
+    for (unsigned long i = 0; i < count; i++) {
+      *end_p = new listVector();
+      readVector(in, (*end_p)->first);
+      checkVectorDimension((*end_p)->first.length(), dimension);
+      end_p = &(*end_p)->rest;
+    }
+  }
+  catch (...) {
+    freeListVector(result);
+    throw;
+  }
+  return result;
+}
+
+static void
+skipBinaryListVector(istream &in, long &dimension)
+{
+  unsigned long count = readVarint(in);
+  vec_ZZ v;
+  for (unsigned long i = 0; i < count; i++) {
+    readVector(in, v);
+    checkVectorDimension(v.length(), dimension);
+  }
+}
+
+void
+printConeToBinaryStream(ostream &out, listCone *cone, int numOfVars)
+{
+  out.put(binary_cone_tag);
+  writeInteger(out, to_ZZ(cone->coefficient));
+  const rationalVector *vertex = cone->vertex->vertex;
+  if (vertex) {
+    writeVector(out, vertex->numerators());
+    writeVector(out, vertex->denominators());
+  }
+  else {
+    writeVarint(out, 0);
+    writeVarint(out, 0);
+  }
+  writeBinaryListVector(out, cone->rays, numOfVars);
+  writeInteger(out, cone->determinant);
+  writeBinaryListVector(out, cone->facets, numOfVars);
+  writeInteger(out, cone->dual_determinant);
+  writeBinaryListVector(out, cone->latticePoints, numOfVars);
+}
+
+void
+printBinaryConeListEndToStream(ostream &out)
+{
+  out.put(binary_end_tag);
+}
+
+listCone *
+readConeFromBinaryStream(istream &in)
+{
+  int tag = in.get();
+  if (tag == istream::traits_type::eof())
+    binary_parse_error("the data ends without an end-of-list marker");
+  if (tag == binary_end_tag) return NULL;
+  if (tag != binary_cone_tag)
+    binary_parse_error("a record starts with neither `C' nor `E'");
+
+  listCone *cone = createListCone();
+  long dimension = -1;
+  try {
+    ZZ coefficient;
+    readInteger(in, coefficient);
+    if (coefficient > INT_MAX || coefficient < INT_MIN)
+      binary_parse_error("a coefficient does not fit in an int");
+    conv(cone->coefficient, coefficient);
+
+    vec_ZZ numerators, denominators;
+    readVector(in, numerators);
+    readVector(in, denominators);
+    if (numerators.length() != denominators.length())
+      binary_parse_error("the vertex has more numerators than denominators, "
+			 "or fewer");
+    /* A cone without a vertex is written as two empty vectors, which say
+       nothing about the dimension; its rays fix it instead. */
+    if (numerators.length() > 0)
+      checkVectorDimension(numerators.length(), dimension);
+    for (long i = 0; i < denominators.length(); i++) {
+      if (IsZero(denominators[i]))
+	binary_parse_error("a vertex coordinate has a zero denominator");
+      if (!IsOne(denominators[i])) {
+	/* Reduce as RationalNTL's operator>> does, so that text and binary
+	   copies of the same cone load identically. */
+	RationalNTL coordinate(numerators[i], denominators[i]);
+	numerators[i] = coordinate.getNumerator();
+	denominators[i] = coordinate.getDenominator();
+      }
+    }
+    cone->vertex = new Vertex(new rationalVector(numerators, denominators));
+
+    cone->rays = readBinaryListVector(in, dimension);
+    readInteger(in, cone->determinant);
+    cone->facets = readBinaryListVector(in, dimension);
+    /* Written, but not read back: readConeFromFile skips them too. */
+    ZZ dual_determinant;
+    readInteger(in, dual_determinant);
+    skipBinaryListVector(in, dimension);
+  }
+  catch (...) {
+    freeCone(cone);
+    throw;
+  }
   return cone;
 }
 

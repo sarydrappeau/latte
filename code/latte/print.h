@@ -53,6 +53,14 @@ void checkConeFileHeader(const ConeFileHeader &header, const ConeFileHeader &exp
 listCone *
 readConeFromFile(istream &in);
 
+/* The binary encoding of a single cone record, described in print.cpp.  The
+   reader returns NULL at the end-of-list marker and throws a LattException on
+   truncated or malformed data. */
+void printConeToBinaryStream(ostream &out, listCone *cone, int numOfVars);
+void printBinaryConeListEndToStream(ostream &out);
+listCone *
+readConeFromBinaryStream(istream &in);
+
 void printListConeToFile(const char*, listCone*, int);
 
 // Likewise, prefixed by a header block describing the cones.
