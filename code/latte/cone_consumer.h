@@ -46,11 +46,16 @@ public:
 // A consumer that just prints to a file.
 class PrintingConeConsumer : public ConeConsumer {
   ofstream stream;
+  bool binary;
 public:
   int cone_count;
   PrintingConeConsumer(string filename);
-  // Likewise, but prefix the file with a header describing the cones
+  // Likewise, but prefix the file with a header describing the cones,
+  // and print them in the encoding the header selects.  A binary file is
+  // complete only once the consumer is destroyed, which writes the
+  // end-of-list marker.
   PrintingConeConsumer(string filename, const ConeFileHeader &header);
+  ~PrintingConeConsumer();
   int ConsumeCone(listCone *cone);
 };
 

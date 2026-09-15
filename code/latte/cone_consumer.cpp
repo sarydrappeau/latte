@@ -46,14 +46,22 @@ int CollectingConeConsumer::ConsumeCone(listCone *cone)
 }
 
 PrintingConeConsumer::PrintingConeConsumer(string filename)
-  : stream(filename.c_str(), ios::out | ios::binary), cone_count(0)
+  : stream(filename.c_str(), ios::out | ios::binary), binary(false),
+    cone_count(0)
 {}
 
 PrintingConeConsumer::PrintingConeConsumer(string filename,
 					   const ConeFileHeader &header)
-  : stream(filename.c_str(), ios::out | ios::binary), cone_count(0)
+  : stream(filename.c_str(), ios::out | ios::binary), binary(header.binary),
+    cone_count(0)
 {
   printConeFileHeaderToFile(stream, header);
+}
+
+PrintingConeConsumer::~PrintingConeConsumer()
+{
+  /* Without it, a reader takes the file for a truncated one. */
+  if (binary) printBinaryConeListEndToStream(stream);
 }
 
 int
@@ -62,7 +70,10 @@ PrintingConeConsumer::ConsumeCone(listCone *cone)
   assert(cone->rest == NULL);
   int numOfVars = cone->rays->first.length();
   cone_count++;
-  printConeToFile(stream, cone, numOfVars);
+  if (binary)
+    printConeToBinaryStream(stream, cone, numOfVars);
+  else
+    printConeToFile(stream, cone, numOfVars);
   freeCone(cone);
   return 1; // means "success, please continue"
 }

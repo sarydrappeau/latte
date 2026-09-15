@@ -858,6 +858,13 @@ printListConeToStream(ostream &out, listCone *cones, int numOfVars,
 {
   if (header) printConeFileHeaderToFile(out, *header);
 
+  if (header && header->binary) {
+    for (; cones != NULL; cones = cones->rest)
+      printConeToBinaryStream(out, cones, numOfVars);
+    printBinaryConeListEndToStream(out);
+    return;
+  }
+
   if (cones==0) out << "No cones in list.\n";
 
   while (cones) {

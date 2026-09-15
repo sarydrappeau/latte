@@ -21,7 +21,9 @@
 */
 
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -462,6 +464,143 @@ testHeaderRefusals()
   CHECK(fileThrows(start + "Format version: 2\nBinary data follows.\n" + end));
 }
 
+/* ----------------------------------------------------------------- */
+
+static const char *file_name = "test-cone-file-encoding.cones";
+static const char *truncated_file_name = "test-cone-file-encoding-cut.cones";
+
+static void
+writeFile(const string &name, const string &data)
+{
+  ofstream out(name.c_str(), ios::out | ios::binary);
+  out << data;
+}
+
+static string
+readFile(const string &name)
+{
+  ifstream in(name.c_str(), ios::in | ios::binary);
+  ostringstream data;
+  data << in.rdbuf();
+  return data.str();
+}
+
+/* Read NAME through the streaming producer, checking that it holds vertex
+   cones; return the cones in file order. */
+static listCone *
+produceVertexCones(const string &name)
+{
+  ListConeReadingConeProducer producer(name);
+  producer.SetExpectedHeader(ConeFileHeader(0, /*homogenized:*/false,
+					    /*dualized:*/false),
+			     "--input-vertex-cones");
+  CollectingConeConsumer collector;
+  try {
+    producer.Produce(collector);
+  }
+  catch (...) {
+    freeListCone(collector.Collected_Cones);
+    throw;
+  }
+  /* The collector prepends; restore the order of the file. */
+  listCone *reversed = NULL;
+  while (collector.Collected_Cones != NULL) {
+    listCone *cone = collector.Collected_Cones;
+    collector.Collected_Cones = cone->rest;
+    cone->rest = reversed;
+    reversed = cone;
+  }
+  return reversed;
+}
+
+static bool
+readersThrowOnFile(const string &name)
+{
+  QuietCerr quiet;
+  bool producer_threw = false, list_reader_threw = false;
+  try {
+    freeListCone(produceVertexCones(name));
+  }
+  catch (LattException &) {
+    producer_threw = true;
+  }
+  try {
+    freeListCone(readListConeFromFile(name.c_str()));
+  }
+  catch (LattException &) {
+    list_reader_threw = true;
+  }
+  return producer_threw && list_reader_threw;
+}
+
+static bool
+sameRestoredLists(const listCone *a, const listCone *b)
+{
+  for (; a != NULL && b != NULL; a = a->rest, b = b->rest)
+    if (!sameRestoredFields(a, b)) return false;
+  return a == NULL && b == NULL;
+}
+
+static void
+testBinaryFileWriters()
+{
+  /* The third fixture cone does not survive unchanged (its vertex gets
+     reduced), so compare against the first two only. */
+  listCone *fixture = makeFixture();
+  freeListCone(fixture->rest->rest);
+  fixture->rest->rest = NULL;
+  const ConeFileHeader header = vertexConeHeader(true);
+  const string expected = headerText(header) + binaryRecords(fixture);
+
+  /* Whole list at once. */
+  printListConeToFile(file_name, fixture, dim, header);
+  CHECK(readFile(file_name) == expected);
+  ConeFileHeader read_header;
+  listCone *cones = readListConeFromFile(file_name, &read_header);
+  CHECK(read_header.binary && read_header.numOfVars == dim);
+  CHECK(sameRestoredLists(fixture, cones));
+  freeListCone(cones);
+  cones = produceVertexCones(file_name);
+  CHECK(sameRestoredLists(fixture, cones));
+  freeListCone(cones);
+
+  /* Cone by cone; the file is complete once the consumer is gone. */
+  remove(file_name);
+  {
+    PrintingConeConsumer writer(file_name, header);
+    for (listCone *cone = fixture; cone != NULL; cone = cone->rest)
+      writer.ConsumeCone(copyCone(cone));
+    CHECK(writer.cone_count == 2);
+  }
+  CHECK(readFile(file_name) == expected);
+  cones = produceVertexCones(file_name);
+  CHECK(sameRestoredLists(fixture, cones));
+  freeListCone(cones);
+
+  /* An empty list. */
+  printListConeToFile(file_name, NULL, dim, header);
+  CHECK(readFile(file_name) == headerText(header) + "E");
+  CHECK(readListConeFromFile(file_name) == NULL);
+
+  /* Cut anywhere after the header, a file is refused by both readers. */
+  size_t header_size = headerText(header).size();
+  size_t undetected = 0;
+  for (size_t length = header_size; length < expected.size(); length++) {
+    writeFile(truncated_file_name, expected.substr(0, length));
+    if (!readersThrowOnFile(truncated_file_name)) {
+      if (undetected == 0)
+	cerr << "A file cut to " << length << " of " << expected.size()
+	     << " bytes was not refused." << endl;
+      undetected++;
+    }
+  }
+  CHECK(undetected == 0);
+
+  remove(file_name);
+  remove(truncated_file_name);
+  freeListCone(fixture);
+}
+
 int
 main()
 {
@@ -471,6 +610,7 @@ main()
   testHeaderLines();
   testFileReaders();
   testHeaderRefusals();
+  testBinaryFileWriters();
   if (failures) {
     cerr << failures << " check(s) failed." << endl;
     return 1;
