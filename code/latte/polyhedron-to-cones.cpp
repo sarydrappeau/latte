@@ -33,14 +33,18 @@ using namespace std;
 BarvinokParameters parameters;
 ReadPolyhedronData read_polyhedron_data;
 string output_filename;
-  
+bool binary_cones = false;
+
 int main(int argc, char *argv[])
 {
   set_program_name(argv[0]);
 
   int i;
   for (i = 1; i<argc; i++) {
-    if (read_polyhedron_data.parse_option(argv[i])) {}
+    if (strcmp(argv[i], "--binary-cones") == 0) {
+      binary_cones = true;
+    }
+    else if (read_polyhedron_data.parse_option(argv[i])) {}
     else if (strncmp(argv[i], "--output-cones=", 15) == 0) {
       output_filename = argv[i] + 15;
     }
@@ -56,10 +60,12 @@ int main(int argc, char *argv[])
   }
   ConeFileHeader header(poly->numOfVars, poly->homogenized, poly->dualized,
 			poly->unbounded);
+  header.binary = binary_cones;
   printListConeToFile(output_filename.c_str(), poly->cones, poly->numOfVars,
 		      header);
   cerr << "Cones (homogenized: " << boolalpha << poly->homogenized
        << ", dualized: " << poly->dualized
-       << ") printed to file `" << output_filename << "'." << endl;
+       << ") printed " << (binary_cones ? "in binary " : "")
+       << "to file `" << output_filename << "'." << endl;
   return 0;
 }
