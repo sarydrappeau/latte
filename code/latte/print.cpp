@@ -257,11 +257,16 @@ void
 printConeFileHeaderToFile(ostream &out, const ConeFileHeader &header)
 {
   out << "LattE cone file.\n";
-  out << "Format version: " << header.version << endl;
+  /* Version 1 for text, which readers predating the encoding accept. */
+  out << "Format version: " << (header.binary ? 2 : 1) << endl;
+  if (header.binary)
+    out << "Encoding: binary\n";
   out << "Ambient dimension: " << header.numOfVars << endl;
   out << "Homogenized: " << (header.homogenized ? 1 : 0) << endl;
   out << "Dualized: " << (header.dualized ? 1 : 0) << endl;
   out << "Unbounded: " << (header.unbounded ? 1 : 0) << endl;
+  if (header.binary)
+    out << "Binary data follows.\n";
 }
 
 static string
@@ -321,11 +326,17 @@ readConeFileHeader(istream &in)
 
   header.present = true;
   bool seen_version = false;
+  bool seen_binary_data = false;
   for (;;) {
     istream::pos_type line_start = in.tellg();
     if (!getline(in, line)) break;
     string field = trim(line);
     if (field.size() == 0) continue;
+    if (field == "Binary data follows.") {
+      /* The binary records start right after this line. */
+      seen_binary_data = true;
+      break;
+    }
     size_t colon = field.find(':');
     if (colon == string::npos) {
       /* `==========' or `No cones in list.' -- the header is over. */
@@ -365,11 +376,24 @@ readConeFileHeader(istream &in)
       if (!parse_header_bool(value, header.unbounded))
 	header_parse_error("`Unbounded: " + value + "' is not 0 or 1");
     }
+    else if (key == "Encoding") {
+      if (value == "text") header.binary = false;
+      else if (value == "binary") header.binary = true;
+      else
+	header_parse_error("`Encoding: " + value + "' is neither text nor binary");
+    }
     /* Anything else is a field of some later version: ignore it, so that
        adding a field does not by itself require a version bump. */
   }
   if (!seen_version)
     header_parse_error("no `Format version:' line");
+  if (header.binary && header.version < 2)
+    header_parse_error("`Encoding: binary' needs format version 2");
+  if (header.binary && !seen_binary_data)
+    header_parse_error("no `Binary data follows.' line ends the header "
+		       "of a binary cone file");
+  if (!header.binary && seen_binary_data)
+    header_parse_error("`Binary data follows.' without `Encoding: binary'");
   return header;
 }
 
@@ -490,6 +514,14 @@ Lattice points in parallelepiped:
  * dualized or unbounded. "Ambient dimension" is Polyhedron::numOfVars, which counts the
  * homogenizing variable when the cones are homogenized.
  * The header is optional.
+ *
+ * A header may also select the binary encoding.  It then says
+ * "Format version: 2" and "Encoding: binary", and ends with the line
+ * "Binary data follows.", right after which come binary cone records, in the
+ * encoding described above printConeToBinaryStream, and the end marker 'E'.
+ * A binary file always has a header.  A text file is written as version 1,
+ * which LattE versions predating the binary encoding still read; they refuse
+ * version 2.
  *
  * Facets are outward normals with the cone on the non-positive side: the cone
  * is { x : <x,f> <= 0 for every facet f }.  They are often absent ("[]"), since
@@ -858,6 +890,16 @@ void printListConeToFile(const char *fileName, listCone* cones, int numOfVars,
   return ;
 }
 /* ----------------------------------------------------------------- */
+/* The next cone after HEADER, in the encoding HEADER announces; NULL at the
+   end of the list. */
+static listCone *
+readNextCone(istream &in, const ConeFileHeader &header)
+{
+  if (header.binary) return readConeFromBinaryStream(in);
+  return readConeFromFile(in);
+}
+
+/* ----------------------------------------------------------------- */
 listCone *
 readListConeFromStream(istream &in, ConeFileHeader *header_out)
 {
@@ -865,8 +907,14 @@ readListConeFromStream(istream &in, ConeFileHeader *header_out)
   if (header_out) *header_out = header;
   listCone *result = NULL;
   listCone **tail_p = &result;
-  while ((*tail_p = readConeFromFile(in)) != NULL) {
-    tail_p = &(*tail_p)->rest;
+  try {
+    while ((*tail_p = readNextCone(in, header)) != NULL) {
+      tail_p = &(*tail_p)->rest;
+    }
+  }
+  catch (...) {
+    freeListCone(result);
+    throw;
   }
   return result;
 }
@@ -884,7 +932,7 @@ readConesAfterHeader(istream &in, const ConeFileHeader &header,
 		     ConeConsumer &consumer)
 {
   listCone *cone;
-  while ((cone = readConeFromFile(in)) != NULL)
+  while ((cone = readNextCone(in, header)) != NULL)
     consumer.ConsumeCone(cone);
 }
 

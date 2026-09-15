@@ -328,12 +328,149 @@ testMalformedRecords()
   CHECK(!binaryRecordsThrow(bytes(no_vertex, sizeof(no_vertex)) + end));
 }
 
+/* ----------------------------------------------------------------- */
+
+static ConeFileHeader
+vertexConeHeader(bool binary)
+{
+  ConeFileHeader header(dim, /*homogenized:*/false, /*dualized:*/false);
+  header.binary = binary;
+  return header;
+}
+
+static string
+headerText(const ConeFileHeader &header)
+{
+  ostringstream out;
+  printConeFileHeaderToFile(out, header);
+  return out.str();
+}
+
+/* Read DATA as a whole file; return true if the reader threw. */
+static bool
+fileThrows(const string &data)
+{
+  QuietCerr quiet;
+  istringstream in(data);
+  try {
+    freeListCone(readListConeFromStream(in));
+  }
+  catch (LattException &) {
+    return true;
+  }
+  return false;
+}
+
+static void
+testHeaderLines()
+{
+  const string text = headerText(vertexConeHeader(false));
+  const string binary = headerText(vertexConeHeader(true));
+  const string last_line = "Binary data follows.\n";
+
+  CHECK(text.find("Format version: 1\n") != string::npos);
+  CHECK(text.find("Encoding:") == string::npos);
+  CHECK(text.find(last_line) == string::npos);
+  CHECK(binary.find("Format version: 2\nEncoding: binary\n") != string::npos);
+  CHECK(binary.size() > last_line.size()
+	&& binary.compare(binary.size() - last_line.size(), last_line.size(),
+			  last_line) == 0);
+}
+
+static void
+testFileReaders()
+{
+  listCone *fixture = makeFixture();
+
+  /* Text, with a header, through the whole-list reader. */
+  {
+    ostringstream out;
+    printConeFileHeaderToFile(out, vertexConeHeader(false));
+    for (listCone *cone = fixture; cone != NULL; cone = cone->rest)
+      printConeToFile(out, cone, dim);
+    istringstream in(out.str());
+    ConeFileHeader header;
+    listCone *cones = readListConeFromStream(in, &header);
+    CHECK(header.present && !header.binary && header.version == 1);
+    CHECK(lengthListCone(cones) == 3);
+    if (lengthListCone(cones) == 3)
+      CHECK(sameRestoredFields(fixture->rest, cones->rest));
+    freeListCone(cones);
+  }
+
+  const string binary = headerText(vertexConeHeader(true))
+    + binaryRecords(fixture);
+
+  /* Binary, through the whole-list reader. */
+  {
+    istringstream in(binary);
+    ConeFileHeader header;
+    listCone *cones = readListConeFromStream(in, &header);
+    CHECK(header.present && header.binary && header.version == 2);
+    CHECK(header.numOfVars == dim && !header.homogenized);
+    CHECK(lengthListCone(cones) == 3);
+    if (lengthListCone(cones) == 3) {
+      CHECK(sameRestoredFields(fixture, cones));
+      CHECK(sameRestoredFields(fixture->rest, cones->rest));
+    }
+    freeListCone(cones);
+  }
+
+  /* Binary, cone by cone.  The collector prepends, so the second cone of
+     the file is still second. */
+  {
+    istringstream in(binary);
+    CollectingConeConsumer collector;
+    ConeFileHeader header;
+    readListConeFromFile(in, collector, &header);
+    CHECK(header.binary);
+    CHECK(lengthListCone(collector.Collected_Cones) == 3);
+    if (lengthListCone(collector.Collected_Cones) == 3)
+      CHECK(sameRestoredFields(fixture->rest,
+			       collector.Collected_Cones->rest));
+    freeListCone(collector.Collected_Cones);
+  }
+
+  /* An empty binary list. */
+  {
+    istringstream in(headerText(vertexConeHeader(true)) + "E");
+    CHECK(readListConeFromStream(in) == NULL);
+  }
+
+  freeListCone(fixture);
+}
+
+static void
+testHeaderRefusals()
+{
+  const string start = "LattE cone file.\n";
+  const string end = "E";
+
+  /* The minimal binary file, and a text file stating version 2. */
+  CHECK(!fileThrows(start + "Format version: 2\nEncoding: binary\n"
+		    "Binary data follows.\n" + end));
+  CHECK(!fileThrows(start + "Format version: 2\nEncoding: text\n"
+		    "No cones in list.\n"));
+
+  CHECK(fileThrows(start + "Format version: 1\nEncoding: binary\n"
+		   "Binary data follows.\n" + end));
+  CHECK(fileThrows(start + "Format version: 2\nEncoding: base64\n"
+		   "Binary data follows.\n" + end));
+  CHECK(fileThrows(start + "Format version: 3\nEncoding: binary\n"
+		   "Binary data follows.\n" + end));
+  CHECK(fileThrows(start + "Format version: 2\nEncoding: binary\n" + end));
+  CHECK(fileThrows(start + "Format version: 2\nBinary data follows.\n" + end));
+}
+
 int
 main()
 {
   testRecordRoundTrip();
   testRecordTruncation();
   testMalformedRecords();
+  testHeaderLines();
+  testFileReaders();
+  testHeaderRefusals();
   if (failures) {
     cerr << failures << " check(s) failed." << endl;
     return 1;

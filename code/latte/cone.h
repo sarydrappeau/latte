@@ -88,24 +88,28 @@ struct listCone {
    in the file (vertex-cones / primal-homog-cones / dual-homog-cones)
 
    PRESENT is false for a file written before the header existed; such a file
-   is still read, it just cannot be checked. */
+   is still read, it just cannot be checked.
+
+   BINARY selects the binary encoding of the cones that follow the header.
+   It needs format version 2. */
 class ConeFileHeader {
 public:
-  static const int current_version = 1;
+  static const int current_version = 2;
   bool present;
   int version;
   int numOfVars;		/* Polyhedron::numOfVars; 0 if not stated. */
   bool homogenized;
   bool dualized;
   bool unbounded;
+  bool binary;
   ConeFileHeader()
     : present(false), version(current_version), numOfVars(0),
-      homogenized(false), dualized(false), unbounded(false) {}
+      homogenized(false), dualized(false), unbounded(false), binary(false) {}
   ConeFileHeader(int a_numOfVars, bool a_homogenized, bool a_dualized,
 		 bool a_unbounded = false)
     : present(true), version(current_version), numOfVars(a_numOfVars),
       homogenized(a_homogenized), dualized(a_dualized),
-      unbounded(a_unbounded) {}
+      unbounded(a_unbounded), binary(false) {}
 };
 
 /* Allocate a single listCone element and initialize all members. */
