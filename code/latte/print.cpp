@@ -558,7 +558,7 @@ printListConeToStream(ostream &out, listCone *cones, int numOfVars,
 }
 
 void printListConeToFile(const char *fileName, listCone* cones, int numOfVars) {
-  ofstream out(fileName);
+  ofstream out(fileName, ios::out | ios::binary);
   if (!out) {
     cerr << "Error opening output file `" << fileName << "' for writing in printListConeToFile!" << endl;
     exit(1);
@@ -570,7 +570,7 @@ void printListConeToFile(const char *fileName, listCone* cones, int numOfVars) {
 /* ----------------------------------------------------------------- */
 void printListConeToFile(const char *fileName, listCone* cones, int numOfVars,
 			 const ConeFileHeader &header) {
-  ofstream out(fileName);
+  ofstream out(fileName, ios::out | ios::binary);
   if (!out) {
     cerr << "Error opening output file `" << fileName << "' for writing in printListConeToFile!" << endl;
     exit(1);
@@ -596,7 +596,7 @@ readListConeFromStream(istream &in, ConeFileHeader *header_out)
 listCone *
 readListConeFromFile(const char *filename, ConeFileHeader *header_out)
 {
-  ifstream in(filename);
+  ifstream in(filename, ios::in | ios::binary);
   return readListConeFromStream(in, header_out);
 }
 

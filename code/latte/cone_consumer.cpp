@@ -46,12 +46,12 @@ int CollectingConeConsumer::ConsumeCone(listCone *cone)
 }
 
 PrintingConeConsumer::PrintingConeConsumer(string filename)
-  : stream(filename.c_str()), cone_count(0)
+  : stream(filename.c_str(), ios::out | ios::binary), cone_count(0)
 {}
 
 PrintingConeConsumer::PrintingConeConsumer(string filename,
 					   const ConeFileHeader &header)
-  : stream(filename.c_str()), cone_count(0)
+  : stream(filename.c_str(), ios::out | ios::binary), cone_count(0)
 {
   printConeFileHeaderToFile(stream, header);
 }
@@ -101,7 +101,7 @@ void ListConeReadingConeProducer::Produce(ConeConsumer &consumer)
 {
   if (size_estimate)
     consumer.SetNumCones(size_estimate);
-  ifstream file(filename.c_str());
+  ifstream file(filename.c_str(), ios::in | ios::binary);
   if (!file.good()) {
     cerr << "Error opening file `" << filename << "'" << endl;
     exit(1);
