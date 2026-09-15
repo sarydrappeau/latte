@@ -602,14 +602,22 @@ readListConeFromFile(const char *filename, ConeFileHeader *header_out)
 
 /* ----------------------------------------------------------------- */
 void
+readConesAfterHeader(istream &in, const ConeFileHeader &header,
+		     ConeConsumer &consumer)
+{
+  listCone *cone;
+  while ((cone = readConeFromFile(in)) != NULL)
+    consumer.ConsumeCone(cone);
+}
+
+/* ----------------------------------------------------------------- */
+void
 readListConeFromFile(istream &in, ConeConsumer &consumer,
 		     ConeFileHeader *header_out)
 {
   ConeFileHeader header = readConeFileHeader(in);
   if (header_out) *header_out = header;
-  listCone *cone;
-  while ((cone = readConeFromFile(in)) != NULL)
-    consumer.ConsumeCone(cone);
+  readConesAfterHeader(in, header, consumer);
 }
 
 /* ----------------------------------------------------------------- */

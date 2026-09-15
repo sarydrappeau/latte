@@ -71,6 +71,12 @@ void
 readListConeFromFile(istream &in, ConeConsumer &consumer,
 		     ConeFileHeader *header_out = NULL);
 
+// Feed the cones that follow HEADER, already read by readConeFileHeader,
+// one by one to CONSUMER.
+void
+readConesAfterHeader(istream &in, const ConeFileHeader &header,
+		     ConeConsumer &consumer);
+
 void printResidueFile(const char*, listCone*, int);
 
 void

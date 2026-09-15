@@ -110,7 +110,7 @@ void ListConeReadingConeProducer::Produce(ConeConsumer &consumer)
   header = readConeFileHeader(file);
   if (have_expected)
     checkConeFileHeader(header, expected, filename, hint);
-  readListConeFromFile(file, consumer);
+  readConesAfterHeader(file, header, consumer);
 }
 
 
