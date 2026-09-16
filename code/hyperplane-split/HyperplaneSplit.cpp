@@ -528,3 +528,53 @@ void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 		upperTail = &(*upperTail)->rest;
 	}
 }
+
+/* ----------------------------------------------------------------- */
+
+void splitCellRepeatedly(SplitCell &cell, const vector<PolytopeCut> &cuts,
+		int numOfVars, BarvinokParameters *params, vector<SplitCell> &cells)
+{
+	/* Ensure at the beginning that every cone has its rays and determinant (if simplicial) computed.
+	   These are passed on as much as possible to avoid recomputation of the determinant. */
+	ensureRays(cell.cones, numOfVars, params);
+	ensureConeDeterminants(cell.cones, numOfVars);
+
+	vector<SplitCell> current;
+	current.push_back(cell);
+	cell.cones = NULL; /* ownership moved into `current' */
+	cell.edges.clear();
+
+	for (size_t c = 0; c < cuts.size(); c++)
+	{
+		vector<SplitCell> next;
+		for (size_t i = 0; i < current.size(); i++)
+		{
+			/* A cell the cut does not straddle comes through unchanged, so
+			   move it rather than splitting and copying it.  This is what
+			   keeps a sequence of cuts along one axis linear: after c cuts
+			   there are c+1 cells and only one of them meets the next cut, so
+			   splitting every cell by every cut would do quadratically many
+			   copies for linearly many real splits. */
+			int side = cellSideOfCut(current[i], cuts[c]);
+			if (side != 0)
+			{
+				SplitCell survivor = current[i]; /* ownership moves; no copy */
+				survivor.signs.push_back(side);
+				next.push_back(survivor);
+				continue;
+			}
+
+			SplitCell lower, upper;
+			splitCell(current[i], cuts[c], numOfVars, params, lower, upper);
+			freeSplitCell(current[i]);
+			if (lower.cones != NULL)
+				next.push_back(lower);
+			if (upper.cones != NULL)
+				next.push_back(upper);
+		}
+		current.swap(next);
+	}
+
+	for (size_t i = 0; i < current.size(); i++)
+		cells.push_back(current[i]);
+}

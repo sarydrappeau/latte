@@ -130,4 +130,12 @@ void ensureCellEdges(SplitCell &cell, int numOfVars);
 void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 		BarvinokParameters *params, SplitCell &lower, SplitCell &upper);
 
+/* Apply CUTS successively to CELL and append the non-empty results to CELLS.
+   Up to 2^|CUTS| cells come back. Empty ones are dropped as they arise.
+
+   CELL is consumed: on return it has been freed. */
+void splitCellRepeatedly(SplitCell &cell, const std::vector<PolytopeCut> &cuts,
+		int numOfVars, BarvinokParameters *params,
+		std::vector<SplitCell> &cells);
+
 #endif /* HYPERPLANESPLIT_H */
