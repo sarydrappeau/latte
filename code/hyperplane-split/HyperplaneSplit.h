@@ -1,0 +1,97 @@
+/* HyperplaneSplit.h -- Split a polytope along axis-parallel hyperplanes,
+                      deriving the pieces' vertex tangent cones from those
+                      of the original polytope.
+
+   Copyright 2026 LattE contributors
+
+   This file is part of LattE.
+
+   LattE is free software; you can redistribute it and/or modify it
+   under the terms of the version 2 of the GNU General Public License
+   as published by the Free Software Foundation.
+
+   LattE is distributed in the hope that it will be useful, but
+   WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+   General Public License for more details.
+
+   You should have received a copy of the GNU General Public License
+   along with LattE; if not, write to the Free Software Foundation,
+   Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.
+*/
+
+#ifndef HYPERPLANESPLIT_H
+#define HYPERPLANESPLIT_H
+
+#include <string>
+#include <vector>
+
+#include "cone.h"
+#include "rational.h"
+
+/* One axis-parallel cut, `x_{axis} = value'.  AXIS is 0-based. */
+struct PolytopeCut
+{
+	int axis;
+	RationalNTL value;
+
+	PolytopeCut() : axis(0) {}
+	PolytopeCut(int a, const RationalNTL &v) : axis(a), value(v) {}
+};
+
+/* One edge of a cell.  FROM and TO index the cell's cones in list order, and
+   RAY is the index, among the rays of cone FROM, of the direction pointing at
+   TO.  FROM < TO, so each edge appears once. */
+struct CellEdge
+{
+	int from;
+	int to;
+	int ray;
+
+	CellEdge() : from(0), to(0), ray(0) {}
+	CellEdge(int f, int t, int r) : from(f), to(t), ray(r) {}
+};
+
+/* One cell of the subdivision.
+
+   CONES are the vertex tangent cones, one per vertex, exactly as
+   `--input-vertex-cones' expects them (not homogenized, not dualized).
+
+   EDGES is the cell's edge graph, derived from CONES by ensureCellEdges and
+   cached here because a cut that misses the cell leaves it valid.  It is what
+   tells where the cut creates new vertices; it is never written to disk.
+
+   SIGNS records, for each cut applied so far, whether this cell is on the
+   `<=' side (-1) or the `>=' side (+1). */
+struct SplitCell
+{
+	listCone *cones;
+	std::vector<CellEdge> edges;
+	std::vector<int> signs;
+
+	SplitCell() : cones(NULL) {}
+};
+
+/* Number of vertices, i.e. of tangent cones, in CELL. */
+int splitCellNumVertices(const SplitCell &cell);
+
+/* Which side of `x_[cut.axis] = cut.value' the whole of CELL lies on: -1 when
+   every vertex satisfies `x_axis <= value', +1 when every vertex satisfies
+   `x_axis >= value', and 0 when the cut meets the cell's interior, so that a
+   genuine split is needed.
+
+   A cell that merely touches the hyperplane in a face counts as lying wholly on
+   the far side: the near half would be lower dimensional and contributes no
+   vertex cone, which is the conclusion splitCell reaches too, one cone at a
+   time.  A cell contained in the hyperplane satisfies both `<=' and `>=' and is
+   reported as +1, so that it is carried into the upper half rather than being
+   claimed by both or by neither.
+
+   One pass over the vertices, against the O(#vertices * #rays * #inequalities)
+   of a split, so it is worth running before every split. */
+int cellSideOfCut(const SplitCell &cell, const PolytopeCut &cut);
+
+/* Release everything owned by CELL. */
+void freeSplitCell(SplitCell &cell);
+
+#endif /* HYPERPLANESPLIT_H */
