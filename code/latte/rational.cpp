@@ -441,6 +441,37 @@ bool RationalNTL::operator!=(const long rhs) const
 	return !(*this == to_ZZ(rhs));
 }
 
+bool RationalNTL::operator<(const RationalNTL & rhs) const
+{
+	ZZ left = numerator * rhs.denominator;
+	ZZ right = rhs.numerator * denominator;
+	if ((denominator < 0) != (rhs.denominator < 0))
+		return left > right;
+	return left < right;
+}
+
+bool RationalNTL::operator<=(const RationalNTL & rhs) const
+{
+	return !(rhs < *this);
+}
+
+bool RationalNTL::operator>(const RationalNTL & rhs) const
+{
+	return rhs < *this;
+}
+
+bool RationalNTL::operator>=(const RationalNTL & rhs) const
+{
+	return !(*this < rhs);
+}
+
+int sign(const RationalNTL & a)
+{
+	if (a.getNumerator() == 0)
+		return 0;
+	return (a.getNumerator() < 0) != (a.getDenominator() < 0) ? -1 : 1;
+}
+
 RationalNTL & RationalNTL::operator=(const long rhs)
 {
 	numerator = rhs;

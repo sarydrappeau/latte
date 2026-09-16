@@ -234,6 +234,10 @@ public:
 	bool operator==(const ZZ & rhs) const;
 	bool operator!=(const RationalNTL & rhs) const;
 	bool operator!=(const long rhs) const;
+	bool operator<(const RationalNTL & rhs) const;
+	bool operator<=(const RationalNTL & rhs) const;
+	bool operator>(const RationalNTL & rhs) const;
+	bool operator>=(const RationalNTL & rhs) const;
 
 	//ASSIGNMENT
 	RationalNTL & operator=(const long rhs);
@@ -241,6 +245,10 @@ public:
 	RationalNTL & operator=(const RationalNTL & rhs);
 
 };
+
+//-1, 0 or +1.  Overloads NTL's sign(const ZZ &), rather than being a member,
+//which would hide it from the calls inside the class.
+int sign(const RationalNTL & a);
 
 //this class follows the vec_T interface for NTL datatypes, but not all the functions have been implemented.
 class vec_RationalNTL
