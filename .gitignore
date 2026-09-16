@@ -147,6 +147,7 @@ code/gnulib/alloca.h
 code/gnulib/stdlib.h
 code/gnulib/string.h
 code/gnulib/unistd.h
+code/hyperplane-split/hyperplane-split
 code/latte/.nfs*
 code/latte/4ti2_triangulation_output
 code/latte/BlockIntegrate

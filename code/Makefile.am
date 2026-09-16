@@ -1,2 +1,2 @@
-SUBDIRS = gnulib latte test-suite maple
+SUBDIRS = gnulib latte hyperplane-split test-suite maple
 
