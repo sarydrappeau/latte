@@ -76,6 +76,75 @@ static void show_help(ostream &out)
 	out << "and integrals but double counts lattice points; do not feed them "
 			"to `count'." << endl;
 	out << endl;
+	out << "Output format" << endl;
+	out << "  DIR/manifest.json    dimension, the cuts, and one entry per "
+			"piece giving its" << endl;
+	out << "                       file name, its side of each cut (\"-\" or "
+			"\"+\"), and its" << endl;
+	out << "                       vertex count." << endl;
+	out << "  DIR/piece-NNN.cones  LattE's cone-list format: a header saying "
+			"what the file" << endl;
+	out << "                       holds, then one block per vertex of the "
+			"piece, holding" << endl;
+	out << "                       that vertex and the extreme rays of the "
+			"tangent cone" << endl;
+	out << "                       there.  A file looks like" << endl;
+	out << endl;
+	out << "                         LattE cone file." << endl;
+	out << "                         Format version: 1" << endl;
+	out << "                         Ambient dimension: 2" << endl;
+	out << "                         Homogenized: 0" << endl;
+	out << "                         Dualized: 0" << endl;
+	out << "                         Unbounded: 0" << endl;
+	out << "                         ==========" << endl;
+	out << "                         Cone." << endl;
+	out << "                         Coefficient: 1" << endl;
+	out << "                         Vertex: [1/2 1/2]" << endl;
+	out << "                         Extreme rays:" << endl;
+	out << "                         [1 -1]" << endl;
+	out << "                         [-1 0]" << endl;
+	out << "                         Determinant:-1" << endl;
+	out << "                         Facets:" << endl;
+	out << "                         []" << endl;
+	out << "                         Dual determinant:0" << endl;
+	out << "                         Lattice points in parallelepiped:" << endl;
+	out << "                         []" << endl;
+	out << "                         ==========" << endl;
+	out << endl;
+	out << "                       with the blocks separated by a blank line.  "
+			"Vectors are" << endl;
+	out << "                       bracketed and space-separated; only the "
+			"vertex may carry" << endl;
+	out << "                       fractions a/b.  \"[]\" is the empty list.  "
+			"Coefficient is" << endl;
+	out << "                       always 1 (these are genuine tangent cones, "
+			"not a signed" << endl;
+	out << "                       decomposition).  Determinant is an integer; "
+			"0 means" << endl;
+	out << "                       \"not computed\", which is what every "
+			"non-simplicial cone" << endl;
+	out << "                       carries.  Facets are emitted only when the "
+			"input was a" << endl;
+	out << "                       V-representation, and are outward normals "
+			"with the cone" << endl;
+	out << "                       on the non-positive side.  The header says "
+			"these are" << endl;
+	out << "                       vertex cones of a bounded polytope, so "
+			"reading a piece" << endl;
+	out << "                       with anything but --input-vertex-cones is "
+			"an error rather" << endl;
+	out << "                       than a wrong answer.  See print.cpp for the "
+			"full" << endl;
+	out << "                       description of the format." << endl;
+	out << endl;
+	out << "                       With --binary-cones the header instead says "
+			"`Format version:" << endl;
+	out << "                       2' and `Encoding: binary' and ends with the "
+			"line `Binary data" << endl;
+	out << "                       follows.', after which come binary cone "
+			"records and an end" << endl;
+	out << "                       marker, also described in print.cpp." << endl;
+	out << endl;
 	out << "Input options:" << endl;
 }
 
