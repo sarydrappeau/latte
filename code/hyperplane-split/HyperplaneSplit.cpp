@@ -24,6 +24,31 @@ using namespace std;
 
 /* ----------------------------------------------------------------- */
 
+/* Read vertex V as a vector of rationals. */
+static vector<RationalNTL> vertexAsRationals(const rationalVector *v,
+		int numOfVars)
+{
+	vector<RationalNTL> result(numOfVars);
+	for (int i = 0; i < numOfVars; i++)
+	{
+		RationalNTL entry(v->numerators()[i], v->denominators()[i]);
+		entry.canonicalize();
+		result[i] = entry;
+	}
+	return result;
+}
+
+/* Collect the rays of CONE into a vector, for indexed access. */
+static vector<vec_ZZ> rayVector(const listCone *cone)
+{
+	vector<vec_ZZ> rays;
+	for (const listVector *r = cone->rays; r; r = r->rest)
+		rays.push_back(r->first);
+	return rays;
+}
+
+/* ----------------------------------------------------------------- */
+
 int splitCellNumVertices(const SplitCell &cell)
 {
 	return lengthListCone(cell.cones);
@@ -59,4 +84,58 @@ void freeSplitCell(SplitCell &cell)
 	freeListCone(cell.cones);
 	cell.cones = NULL;
 	cell.edges.clear();
+}
+
+/* ----------------------------------------------------------------- */
+
+/* Is W == V + t*RAY for some t > 0? */
+static bool liesOnRay(const vector<RationalNTL> &v,
+		const vector<RationalNTL> &w, const vec_ZZ &ray, int numOfVars)
+{
+	RationalNTL t;
+	bool haveT = false;
+	for (int i = 0; i < numOfVars; i++)
+	{
+		RationalNTL delta = w[i] - v[i];
+		if (ray[i] == 0)
+		{
+			if (!(delta == RationalNTL()))
+				return false;
+			continue;
+		}
+		RationalNTL ti = delta / RationalNTL(ray[i], ZZ(INIT_VAL, 1));
+		if (!haveT)
+		{
+			t = ti;
+			haveT = true;
+		}
+		else if (!(ti == t))
+			return false;
+	}
+	return haveT && sign(t) > 0;
+}
+
+void ensureCellEdges(SplitCell &cell, int numOfVars)
+{
+	if (!cell.edges.empty())
+		return;
+
+	vector<vector<RationalNTL> > vertices;
+	vector<vector<vec_ZZ> > rays;
+	for (listCone *cone = cell.cones; cone; cone = cone->rest)
+	{
+		vertices.push_back(vertexAsRationals(cone->vertex->vertex, numOfVars));
+		rays.push_back(rayVector(cone));
+	}
+
+	/* Both endpoints of an edge carry its direction as an extreme ray, so
+	   looking only forward still finds every edge, once. */
+	for (size_t i = 0; i < vertices.size(); i++)
+		for (size_t j = 0; j < rays[i].size(); j++)
+			for (size_t k = i + 1; k < vertices.size(); k++)
+				if (liesOnRay(vertices[i], vertices[k], rays[i][j], numOfVars))
+				{
+					cell.edges.push_back(CellEdge((int) i, (int) k, (int) j));
+					break; /* at most one vertex lies on a ray */
+				}
 }
