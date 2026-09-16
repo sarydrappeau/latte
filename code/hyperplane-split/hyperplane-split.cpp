@@ -62,6 +62,14 @@ static void show_help(ostream &out)
 	out << "  --output-dir=DIR     Where to write the pieces and "
 			"manifest.json (created if" << endl;
 	out << "                       needed).  Mandatory." << endl;
+	out << "  --binary-cones       Write the pieces in LattE's binary cone "
+			"encoding instead of" << endl;
+	out << "                       text: the same header, then compact "
+			"records.  The files are" << endl;
+	out << "                       about half the size and several times "
+			"faster to load, and" << endl;
+	out << "                       every option that reads cone files "
+			"accepts them." << endl;
 	out << endl;
 	out << "The pieces are closed and share their cut facets, which is right "
 			"for volumes" << endl;
@@ -88,7 +96,7 @@ static string jsonEscape(const string &s)
 /* Write CONES to DIR/NAME, going through a temporary file so that an
    interrupted run cannot leave a half-written piece behind. */
 static void writePieceAtomically(const string &dir, const string &name,
-		listCone *cones, int numOfVars)
+		listCone *cones, int numOfVars, bool binaryCones)
 {
 	string finalPath = dir + "/" + name;
 	string tempPath = finalPath + ".tmp";
@@ -96,6 +104,7 @@ static void writePieceAtomically(const string &dir, const string &name,
 	   The splitter refuses unbounded input, so a piece is bounded too. */
 	ConeFileHeader header(numOfVars, /*homogenized:*/false, /*dualized:*/false,
 			/*unbounded:*/false);
+	header.binary = binaryCones;
 	printListConeToFile(tempPath.c_str(), cones, numOfVars, header);
 	if (rename(tempPath.c_str(), finalPath.c_str()) != 0)
 	{
@@ -113,6 +122,7 @@ int main(int argc, char *argv[])
 	ReadPolyhedronData read_polyhedron_data;
 	vector<PolytopeCut> cuts;
 	string outputDir;
+	bool binaryCones = false;
 
 	for (int i = 1; i < argc; i++)
 	{
@@ -139,6 +149,10 @@ int main(int argc, char *argv[])
 		else if (strncmp(argv[i], "--output-dir=", 13) == 0)
 		{
 			outputDir = argv[i] + 13;
+		}
+		else if (strcmp(argv[i], "--binary-cones") == 0)
+		{
+			binaryCones = true;
 		}
 		else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)
 		{
@@ -217,6 +231,8 @@ int main(int argc, char *argv[])
 		manifest << "{\n";
 		manifest << "  \"dimension\": " << numOfVars << ",\n";
 		manifest << "  \"lattice_point_safe\": false,\n";
+		manifest << "  \"encoding\": \""
+				<< (binaryCones ? "binary" : "text") << "\",\n";
 		manifest << "  \"cuts\": [\n";
 		for (size_t c = 0; c < cuts.size(); c++)
 		{
@@ -231,7 +247,8 @@ int main(int argc, char *argv[])
 		{
 			char name[64];
 			snprintf(name, sizeof(name), "piece-%03zu.cones", i);
-			writePieceAtomically(outputDir, name, cells[i].cones, numOfVars);
+			writePieceAtomically(outputDir, name, cells[i].cones, numOfVars,
+					binaryCones);
 
 			manifest << "    { \"file\": \"" << jsonEscape(name)
 					<< "\", \"signs\": [";
