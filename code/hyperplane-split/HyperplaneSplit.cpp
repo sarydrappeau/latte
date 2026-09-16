@@ -18,7 +18,11 @@
    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.
 */
 
+#include <cassert>
+
 #include "HyperplaneSplit.h"
+#include "dual.h"
+#include "ramon.h"
 
 using namespace std;
 
@@ -38,6 +42,31 @@ static vector<RationalNTL> vertexAsRationals(const rationalVector *v,
 	return result;
 }
 
+/* Divide V by the gcd of its entries and return that gcd, so that a caller
+   tracking a determinant knows what the row was divided by.  Leaves the zero
+   vector alone, returning 1. */
+static ZZ makePrimitive(vec_ZZ &v)
+{
+	ZZ g;
+	g = 0;
+	for (int i = 0; i < v.length(); i++)
+		g = GCD(g, v[i]);
+	if (g == 0)
+		return ZZ(INIT_VAL, 1);
+	if (g != 1)
+		for (int i = 0; i < v.length(); i++)
+			v[i] /= g;
+	return g;
+}
+
+static bool isZeroVector(const vec_ZZ &v)
+{
+	for (int i = 0; i < v.length(); i++)
+		if (v[i] != 0)
+			return false;
+	return true;
+}
+
 /* Collect the rays of CONE into a vector, for indexed access. */
 static vector<vec_ZZ> rayVector(const listCone *cone)
 {
@@ -45,6 +74,25 @@ static vector<vec_ZZ> rayVector(const listCone *cone)
 	for (const listVector *r = cone->rays; r; r = r->rest)
 		rays.push_back(r->first);
 	return rays;
+}
+
+/* Build a cone with the given vertex and rays.  DETERMINANT is the determinant
+   of RAYS when the caller already knows it, and zero when it does not (it is then recomputed) */
+static listCone *makeCone(const vector<RationalNTL> &vertex,
+		const vector<vec_ZZ> &rays, int numOfVars, const ZZ &determinant)
+{
+	listCone *cone = createListCone();
+	cone->coefficient = 1;
+	cone->vertex = new Vertex(new rationalVector(vertex));
+	listVector **tail = &cone->rays;
+	for (size_t i = 0; i < rays.size(); i++)
+	{
+		*tail = createListVector(rays[i]);
+		tail = &(*tail)->rest;
+	}
+	cone->determinant = determinant;
+	ensureConeDeterminant(cone, numOfVars);
+	return cone;
 }
 
 /* ----------------------------------------------------------------- */
@@ -138,4 +186,345 @@ void ensureCellEdges(SplitCell &cell, int numOfVars)
 					cell.edges.push_back(CellEdge((int) i, (int) k, (int) j));
 					break; /* at most one vertex lies on a ray */
 				}
+}
+
+/* ----------------------------------------------------------------- */
+
+/* Fill CONE->facets, using the cheap route for simplicial cones and the
+   dualize-twice idiom otherwise. The convention is that the cone is
+   { x : <x,f> <= 0 for every (normal of) facet f }. */
+static void ensureFacets(listCone *cone, int numOfVars,
+		BarvinokParameters *params)
+{
+	if (cone->facets != NULL)
+		return;
+	if (lengthListVector(cone->rays) == numOfVars)
+	{
+		computeDetAndFacetsOfSimplicialCone(cone, numOfVars);
+		return;
+	}
+	dualizeCone(cone, numOfVars, params);
+	dualizeCone(cone, numOfVars, params);
+	assert(cone->facets != NULL);
+}
+
+/* Fill the rays of every cone in CONES that only carries its facets, which is
+   how the vertex cones of an H-representation come out of ReadPolyhedron.
+   The first dualization swaps facets into rays, the second computes the rays
+   and swaps them back (same as integrate does in valuation.cpp). */
+static void ensureRays(listCone *cones, int numOfVars,
+		BarvinokParameters *params)
+{
+	for (listCone *cone = cones; cone; cone = cone->rest)
+		if (cone->rays == NULL && cone->facets != NULL)
+		{
+			dualizeCone(cone, numOfVars, params);
+			dualizeCone(cone, numOfVars, params);
+			assert(cone->rays != NULL);
+		}
+}
+
+/* Extreme rays of `cone(RAYS) intersected with { u : sign * u_axis <= 0 }',
+   for a simplicial cone.
+
+   Every pair of rays of a simplicial cone spans a 2-face, which meets
+   the hyperplane in an extreme ray of the intersection. These are thus
+   given by:
+
+       let a_i = sign * (r_i)_axis
+       keep the rays r_i where a_i <= 0
+       add the rays a_j * r_i - a_i * r_j   for every (i, j) s.t. a_i < 0 < a_j
+
+   both coefficients being positive, so the result lies in the cone, and the
+   axis coordinates cancelling, so it lies in the hyperplane. */
+static vector<vec_ZZ> cutSimplicialConeByHalfspace(const vector<vec_ZZ> &rays,
+		int axis, int sign, int numOfVars)
+{
+	vector<vec_ZZ> result;
+	vector<ZZ> a(rays.size());
+	for (size_t i = 0; i < rays.size(); i++)
+		a[i] = (sign > 0 ? rays[i][axis] : -rays[i][axis]);
+
+	for (size_t i = 0; i < rays.size(); i++)
+		if (a[i] <= 0)
+			result.push_back(rays[i]);
+
+	for (size_t i = 0; i < rays.size(); i++)
+	{
+		if (a[i] >= 0)
+			continue;
+		for (size_t j = 0; j < rays.size(); j++)
+		{
+			if (a[j] <= 0)
+				continue;
+			vec_ZZ w;
+			w.SetLength(numOfVars);
+			for (int k = 0; k < numOfVars; k++)
+				w[k] = a[j] * rays[i][k] - a[i] * rays[j][k];
+			makePrimitive(w);
+			if (!isZeroVector(w))
+				result.push_back(w);
+		}
+	}
+	return result;
+}
+
+/* Extreme rays of `CONE intersected with { u : sign * u_axis <= 0 }'.
+
+   A simplicial cone goes the cheap way above.  Otherwise the cone is
+   { u : <u,f> <= 0 } over its facets f, so adding the halfspace just means
+   adding one more facet; dualizing the enlarged facet set once turns it back
+   into rays -- but with numOfVars + 1 facets that dualization is a full
+   double-description run, on top of the inversion ensureFacets pays for.  The
+   caller must have established that the result is full dimensional (see
+   splitCell). */
+static vector<vec_ZZ> cutConeByHalfspace(listCone *cone,
+		const vector<vec_ZZ> &rays, int axis, int sign, int numOfVars,
+		BarvinokParameters *params)
+{
+	if ((int) rays.size() == numOfVars)
+		return cutSimplicialConeByHalfspace(rays, axis, sign, numOfVars);
+
+	ensureFacets(cone, numOfVars, params);
+
+	listCone *dual = createListCone();
+	dual->vertex = new Vertex(new rationalVector(numOfVars));
+	listVector **tail = &dual->rays;
+	for (listVector *f = cone->facets; f; f = f->rest)
+	{
+		*tail = createListVector(f->first);
+		tail = &(*tail)->rest;
+	}
+	vec_ZZ extra;
+	extra.SetLength(numOfVars);
+	extra[axis] = (sign > 0 ? 1 : -1);
+	*tail = createListVector(extra);
+
+	dualizeCone(dual, numOfVars, params);
+
+	vector<vec_ZZ> result;
+	for (listVector *r = dual->rays; r; r = r->rest)
+	{
+		vec_ZZ v = r->first;
+		makePrimitive(v);
+		if (!isZeroVector(v))
+			result.push_back(v);
+	}
+	freeCone(dual);
+	return result;
+}
+
+/* ----------------------------------------------------------------- */
+
+/* Return the rays and determinants of the two tangent cones at a
+   point P interior to the edge `v + t*rays[j]'.  The tangent cone of
+   the cell at P is T_v + R*r_j (T_v is the tangent cone at v, and R =
+   real numbers). To compute the cut by the hyperplane, we project
+   every other ray along r_j into the hyperplane:
+
+       eps      = sign((r_j)_axis)
+       w_{j,m}  = eps * ( (r_j)_axis * r_m  -  (r_m)_axis * r_j )     m != j
+          (thus w_{j,m} is colinear to the projection of r_m parallel to r_j)
+       T_p Q_lo = cone( -eps*r_j, { w_{j,m} } )
+       T_p Q_hi = cone( +eps*r_j, { w_{j,m} } )
+
+   The vectors w_{j,m} all lie in the cutting hyperplane and form the shared wall.
+
+   SOURCEDET is the determinant of RAYS, or zero when there is none.
+   When there is one, this means the source cone is simplicial, and so
+   are both results. The two determinants of the pieces are deduced
+   by simple algebra: reducing each w row modulo the first row turns
+   it into (r_j)_axis * r_m, which leaves
+
+       det(lower before makePrimitive) = (-eps) * |(r_j)_axis|^(numOfVars - 1)
+                                         * (-1)^j * SOURCEDET
+
+   the (-1)^j being the cost of moving row j to the front, and the upper cone
+   differing from the lower one only in the sign of its first row.  makePrimitive
+   then divides each row by its gcd, hence the division by their product. */
+static void crossingCones(const vector<vec_ZZ> &rays, size_t j, int axis,
+		int numOfVars, const ZZ &sourceDet, vector<vec_ZZ> &lowerRays,
+		vector<vec_ZZ> &upperRays, ZZ &lowerDet, ZZ &upperDet)
+{
+	const vec_ZZ &rj = rays[j];
+	int eps = (rj[axis] > 0 ? 1 : -1);
+	ZZ gcds;
+	gcds = 1;
+
+	vec_ZZ along = rj;
+	for (int i = 0; i < numOfVars; i++)
+		along[i] *= -eps;
+	gcds *= makePrimitive(along);
+	lowerRays.push_back(along);
+
+	vec_ZZ opposite = along;
+	for (int i = 0; i < numOfVars; i++)
+		opposite[i] = -opposite[i];
+	upperRays.push_back(opposite);
+
+	for (size_t m = 0; m < rays.size(); m++)
+	{
+		if (m == j)
+			continue;
+		vec_ZZ w;
+		w.SetLength(numOfVars);
+		for (int i = 0; i < numOfVars; i++)
+			w[i] = eps * (rj[axis] * rays[m][i] - rays[m][axis] * rj[i]);
+		gcds *= makePrimitive(w);
+		if (isZeroVector(w))
+			continue;
+		lowerRays.push_back(w);
+		upperRays.push_back(w);
+	}
+
+	lowerDet = 0;
+	upperDet = 0;
+	if (sourceDet == 0 || (int) lowerRays.size() != numOfVars)
+		return;
+
+	ZZ det = power(abs(rj[axis]), numOfVars - 1) * sourceDet;
+	if (eps > 0)
+		det = -det;
+	if (j % 2 == 1)
+		det = -det;
+	lowerDet = det / gcds;
+	upperDet = -lowerDet;
+}
+
+/* ----------------------------------------------------------------- */
+
+void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
+		BarvinokParameters *params, SplitCell &lower, SplitCell &upper)
+{
+	const int axis = cut.axis;
+
+	listCone **lowerTail = &lower.cones;
+	listCone **upperTail = &upper.cones;
+	lower.cones = NULL;
+	upper.cones = NULL;
+
+	lower.signs = cell.signs;
+	lower.signs.push_back(-1);
+	upper.signs = cell.signs;
+	upper.signs.push_back(+1);
+
+	/* We will need the rays and determinants (facets are not
+	   useful in fine for integration). We ensure the determinants
+	   are computed here, hoping that we won't have to do much more
+	   determinant computation later on in the process. */
+	ensureRays(cell.cones, numOfVars, params);
+	ensureConeDeterminants(cell.cones, numOfVars);
+
+	/* First we discard the case when the whole polytope (cell)
+	   is on one side of the hyperplane: then it is simply copied
+	   to the corresponding side. */
+
+	int wholeSide = cellSideOfCut(cell, cut);
+	if (wholeSide != 0)
+	{
+		SplitCell &survivor = (wholeSide < 0 ? lower : upper);
+		listCone **tail = &survivor.cones;
+		for (listCone *cone = cell.cones; cone; cone = cone->rest)
+		{
+			*tail = copyCone(cone);
+			tail = &(*tail)->rest;
+		}
+		survivor.edges = cell.edges;
+		return;
+	}
+
+	ensureCellEdges(cell, numOfVars);
+
+	/* Cutting a cone by the halfspace can turn a simplicial cone
+	   into one that is not, so we keep a "zero" integer around to
+	   feed to makeCone (signaling a case where the determinant
+	   can't be passed on). */
+	const ZZ unknownDet;
+
+	/* Indexed access, needed because the edges name cones by position. */
+	vector<listCone *> cones;
+	vector<vector<RationalNTL> > vertices;
+	for (listCone *cone = cell.cones; cone; cone = cone->rest)
+	{
+		cones.push_back(cone);
+		vertices.push_back(vertexAsRationals(cone->vertex->vertex, numOfVars));
+	}
+
+	for (size_t i = 0; i < cones.size(); i++)
+	{
+		const vector<RationalNTL> &v = vertices[i];
+		int side = sign(v[axis] - cut.value);
+		vector<vec_ZZ> rays;
+
+		if (side == 0)
+		{
+			rays = rayVector(cones[i]);
+			bool goesDown = false, goesUp = false;
+			for (size_t k = 0; k < rays.size(); k++)
+			{
+				if (rays[k][axis] < 0)
+					goesDown = true;
+				else if (rays[k][axis] > 0)
+					goesUp = true;
+			}
+			if (!goesUp)
+				side = -1;
+			else if (!goesDown)
+				side = +1;
+		}
+
+		if (side < 0)
+		{
+			*lowerTail = copyCone(cones[i]);
+			lowerTail = &(*lowerTail)->rest;
+		}
+		else if (side > 0)
+		{
+			*upperTail = copyCone(cones[i]);
+			upperTail = &(*upperTail)->rest;
+		}
+		else
+		{
+			*lowerTail = makeCone(v, cutConeByHalfspace(cones[i], rays, axis,
+						1, numOfVars, params), numOfVars, unknownDet);
+			lowerTail = &(*lowerTail)->rest;
+
+			*upperTail = makeCone(v, cutConeByHalfspace(cones[i], rays, axis,
+						-1, numOfVars, params), numOfVars, unknownDet);
+			upperTail = &(*upperTail)->rest;
+		}
+	}
+
+	/* An edge whose endpoints lie strictly on either side meets the hyperplane
+	   once, in a point interior to it, and that point is a new vertex of both
+	   halves. */
+	for (size_t e = 0; e < cell.edges.size(); e++)
+	{
+		const CellEdge &edge = cell.edges[e];
+		int fromSide = sign(vertices[edge.from][axis] - cut.value);
+		int toSide = sign(vertices[edge.to][axis] - cut.value);
+		if (fromSide * toSide >= 0)
+			continue;
+
+		const vector<RationalNTL> &v = vertices[edge.from];
+		vector<vec_ZZ> rays = rayVector(cones[edge.from]);
+		const vec_ZZ &ray = rays[edge.ray];
+
+		RationalNTL tStar = (cut.value - v[axis])
+				/ RationalNTL(ray[axis], ZZ(INIT_VAL, 1));
+		vector<RationalNTL> p(numOfVars);
+		for (int i = 0; i < numOfVars; i++)
+			p[i] = v[i] + tStar * RationalNTL(ray[i], ZZ(INIT_VAL, 1));
+
+		vector<vec_ZZ> lowerRays, upperRays;
+		ZZ lowerDet, upperDet;
+		crossingCones(rays, edge.ray, axis, numOfVars,
+				cones[edge.from]->determinant, lowerRays, upperRays, lowerDet,
+				upperDet);
+
+		*lowerTail = makeCone(p, lowerRays, numOfVars, lowerDet);
+		lowerTail = &(*lowerTail)->rest;
+		*upperTail = makeCone(p, upperRays, numOfVars, upperDet);
+		upperTail = &(*upperTail)->rest;
+	}
 }

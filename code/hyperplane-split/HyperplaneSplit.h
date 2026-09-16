@@ -28,6 +28,7 @@
 
 #include "cone.h"
 #include "rational.h"
+#include "barvinok/barvinok.h"
 
 /* One axis-parallel cut, `x_{axis} = value'.  AXIS is 0-based. */
 struct PolytopeCut
@@ -107,5 +108,26 @@ void freeSplitCell(SplitCell &cell);
    them from being mistaken for edges; on a bounded cell it never hides an
    unbounded direction, which the driver has already refused. */
 void ensureCellEdges(SplitCell &cell, int numOfVars);
+
+/* Split CELL along `x_[cut.axis] = cut.value'.
+
+   LOWER receives `CELL & {x_axis <= value}' and UPPER receives
+   `CELL & {x_axis >= value}'.  Both are closed and share the cut facet, which
+   is what makes the pieces additive for volumes and integrals; it would double
+   count lattice points, so the output is not suitable for `count'.
+
+   An empty half comes back with `cones == NULL'.
+
+   The vertex cones of the halves are derived from those of CELL:
+   vertices strictly inside a halfspace keep their cone, edges whose endpoints
+   lie strictly on either side contribute a new vertex whose cone is obtained by
+   projecting the endpoint's rays along the edge into the hyperplane (see
+   crossingCones), and vertices lying on the hyperplane have their cone
+   intersected with the halfspace through its facet representation.
+
+   CELL is not modified as a cell, but its cached rays and edges are filled in
+   if they were missing. */
+void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
+		BarvinokParameters *params, SplitCell &lower, SplitCell &upper);
 
 #endif /* HYPERPLANESPLIT_H */
