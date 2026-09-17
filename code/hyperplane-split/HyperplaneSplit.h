@@ -117,6 +117,10 @@ void ensureCellEdges(SplitCell &cell, int numOfVars);
    split keeps the cell triangulated. */
 void triangulateCell(SplitCell &cell, int numOfVars, BarvinokParameters *params);
 
+/* Chain the simplicial cones of CELL, vertex by vertex, into one list owned by
+   the caller.  CELL.SIMPLICES is left empty. */
+listCone *takeSimplicialCones(SplitCell &cell);
+
 /* Split CELL along `x_[cut.axis] = cut.value'.
 
    LOWER receives `CELL & {x_axis <= value}' and UPPER receives

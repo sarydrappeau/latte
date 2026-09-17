@@ -514,6 +514,20 @@ void triangulateCell(SplitCell &cell, int numOfVars, BarvinokParameters *params)
 	}
 }
 
+listCone *takeSimplicialCones(SplitCell &cell)
+{
+	listCone *all = NULL;
+	listCone **tail = &all;
+	for (size_t i = 0; i < cell.simplices.size(); i++)
+	{
+		*tail = cell.simplices[i];
+		while (*tail)
+			tail = &(*tail)->rest;
+	}
+	cell.simplices.clear();
+	return all;
+}
+
 /* ----------------------------------------------------------------- */
 
 void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,

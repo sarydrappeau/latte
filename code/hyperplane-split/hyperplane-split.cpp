@@ -38,6 +38,7 @@
 #include "HyperplaneSplit.h"
 #include "print.h"
 #include "ReadPolyhedron.h"
+#include "triangulation/triangulate.h"
 
 #include "gnulib/progname.h"
 
@@ -70,6 +71,18 @@ static void show_help(ostream &out)
 			"faster to load, and" << endl;
 	out << "                       every option that reads cone files "
 			"accepts them." << endl;
+	out << "  --simplicial-cones   Write simplicial cones only.  Each vertex "
+			"cone is" << endl;
+	out << "                       triangulated once, before the first cut, "
+			"and every cut" << endl;
+	out << "                       keeps the triangulation, so `integrate' "
+			"uses the cones" << endl;
+	out << "                       as they are and reads their determinants "
+			"instead of" << endl;
+	out << "                       computing them.  The triangulation options "
+			"below choose" << endl;
+	out << "                       how the vertex cones are first "
+			"triangulated." << endl;
 	out << endl;
 	out << "The pieces are closed and share their cut facets, which is right "
 			"for volumes" << endl;
@@ -77,18 +90,25 @@ static void show_help(ostream &out)
 			"to `count'." << endl;
 	out << endl;
 	out << "Output format" << endl;
-	out << "  DIR/manifest.json    dimension, the cuts, and one entry per "
-			"piece giving its" << endl;
-	out << "                       file name, its side of each cut (\"-\" or "
-			"\"+\"), and its" << endl;
-	out << "                       vertex count." << endl;
+	out << "  DIR/manifest.json    dimension, whether the cones are simplicial, "
+			"the cuts," << endl;
+	out << "                       and one entry per piece giving its file "
+			"name, its side" << endl;
+	out << "                       of each cut (\"-\" or \"+\"), its vertex "
+			"count and its cone" << endl;
+	out << "                       count." << endl;
 	out << "  DIR/piece-NNN.cones  LattE's cone-list format: a header saying "
 			"what the file" << endl;
 	out << "                       holds, then one block per vertex of the "
 			"piece, holding" << endl;
 	out << "                       that vertex and the extreme rays of the "
 			"tangent cone" << endl;
-	out << "                       there.  A file looks like" << endl;
+	out << "                       there; with --simplicial-cones, one block "
+			"per simplicial" << endl;
+	out << "                       cone of a triangulation of that tangent "
+			"cone, the blocks" << endl;
+	out << "                       of a vertex following each other.  A file "
+			"looks like" << endl;
 	out << endl;
 	out << "                         LattE cone file." << endl;
 	out << "                         Format version: 1" << endl;
@@ -117,25 +137,25 @@ static void show_help(ostream &out)
 			"vertex may carry" << endl;
 	out << "                       fractions a/b.  \"[]\" is the empty list.  "
 			"Coefficient is" << endl;
-	out << "                       always 1 (these are genuine tangent cones, "
-			"not a signed" << endl;
-	out << "                       decomposition).  Determinant is an integer; "
-			"0 means" << endl;
-	out << "                       \"not computed\", which is what every "
-			"non-simplicial cone" << endl;
-	out << "                       carries.  Facets are emitted only when the "
-			"input was a" << endl;
-	out << "                       V-representation, and are outward normals "
-			"with the cone" << endl;
-	out << "                       on the non-positive side.  The header says "
-			"these are" << endl;
-	out << "                       vertex cones of a bounded polytope, so "
-			"reading a piece" << endl;
-	out << "                       with anything but --input-vertex-cones is "
-			"an error rather" << endl;
-	out << "                       than a wrong answer.  See print.cpp for the "
-			"full" << endl;
-	out << "                       description of the format." << endl;
+	out << "                       always 1 (tangent cones or triangulations "
+			"of them, not a" << endl;
+	out << "                       signed decomposition).  Determinant is an "
+			"integer;" << endl;
+	out << "                       0 means \"not computed\", which is what "
+			"every" << endl;
+	out << "                       non-simplicial cone carries.  Facets are "
+			"emitted only" << endl;
+	out << "                       when the input was a V-representation, and "
+			"are outward" << endl;
+	out << "                       normals with the cone on the non-positive "
+			"side.  The" << endl;
+	out << "                       header says these are vertex cones of a "
+			"bounded polytope," << endl;
+	out << "                       so reading a piece with anything but "
+			"--input-vertex-cones" << endl;
+	out << "                       is an error rather than a wrong answer.  "
+			"See print.cpp" << endl;
+	out << "                       for the full description of the format." << endl;
 	out << endl;
 	out << "                       With --binary-cones the header instead says "
 			"`Format version:" << endl;
@@ -192,6 +212,7 @@ int main(int argc, char *argv[])
 	vector<PolytopeCut> cuts;
 	string outputDir;
 	bool binaryCones = false;
+	bool simplicialCones = false;
 
 	for (int i = 1; i < argc; i++)
 	{
@@ -223,11 +244,19 @@ int main(int argc, char *argv[])
 		{
 			binaryCones = true;
 		}
+		else if (strcmp(argv[i], "--simplicial-cones") == 0)
+		{
+			simplicialCones = true;
+		}
 		else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)
 		{
 			show_help(cerr);
 			read_polyhedron_data.show_options(cerr);
+			show_standard_triangulation_options(cerr);
 			return 0;
+		}
+		else if (parse_standard_triangulation_option(argv[i], &parameters))
+		{
 		}
 		else if (read_polyhedron_data.parse_option(argv[i]))
 		{
@@ -249,6 +278,12 @@ int main(int argc, char *argv[])
 	{
 		cerr << "hyperplane-split: at least one --cut=AXIS,VALUE is required."
 				<< endl;
+		return 1;
+	}
+	if (simplicialCones && parameters.nonsimplicial_subdivision)
+	{
+		cerr << "hyperplane-split: --nonsimplicial-subdivision contradicts "
+				"--simplicial-cones." << endl;
 		return 1;
 	}
 
@@ -285,6 +320,8 @@ int main(int argc, char *argv[])
 		SplitCell root;
 		root.cones = poly->cones;
 		poly->cones = NULL; /* ownership moves to the cell */
+		if (simplicialCones)
+			triangulateCell(root, numOfVars, &parameters);
 
 		vector<SplitCell> cells;
 		splitCellRepeatedly(root, cuts, numOfVars, &parameters, cells);
@@ -302,6 +339,8 @@ int main(int argc, char *argv[])
 		manifest << "  \"lattice_point_safe\": false,\n";
 		manifest << "  \"encoding\": \""
 				<< (binaryCones ? "binary" : "text") << "\",\n";
+		manifest << "  \"simplicial\": " << (simplicialCones ? "true" : "false")
+				<< ",\n";
 		manifest << "  \"cuts\": [\n";
 		for (size_t c = 0; c < cuts.size(); c++)
 		{
@@ -316,7 +355,11 @@ int main(int argc, char *argv[])
 		{
 			char name[64];
 			snprintf(name, sizeof(name), "piece-%03zu.cones", i);
-			writePieceAtomically(outputDir, name, cells[i].cones, numOfVars,
+			listCone *simplices = NULL;
+			if (simplicialCones)
+				simplices = takeSimplicialCones(cells[i]);
+			listCone *pieceCones = simplicialCones ? simplices : cells[i].cones;
+			writePieceAtomically(outputDir, name, pieceCones, numOfVars,
 					binaryCones);
 
 			manifest << "    { \"file\": \"" << jsonEscape(name)
@@ -325,7 +368,9 @@ int main(int argc, char *argv[])
 				manifest << (c ? ", " : "")
 						<< (cells[i].signs[c] < 0 ? "\"-\"" : "\"+\"");
 			manifest << "], \"vertices\": " << splitCellNumVertices(cells[i])
+					<< ", \"cones\": " << lengthListCone(pieceCones)
 					<< " }" << (i + 1 < cells.size() ? "," : "") << "\n";
+			freeListCone(simplices);
 		}
 		manifest << "  ]\n}\n";
 
