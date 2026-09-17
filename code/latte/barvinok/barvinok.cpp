@@ -66,6 +66,7 @@ BarvinokParameters::BarvinokParameters() :
   nonsimplicial_subdivision(false),
   triangulation_special_cone(NULL),
   triangulation_prescribed_height_data(NULL),
+  debug_triangulation(false),
   triangulation_assume_fulldim(true),
   dualization(
 #ifdef HAVE_FORTYTWO_LIB
