@@ -1,0 +1,287 @@
+#!/usr/bin/perl -w
+
+## usage: ./test-hyperplane-split.pl "SPLIT-OPTIONS" ["PROBLEMS..."]
+##
+## Tests `hyperplane-split' run with SPLIT-OPTIONS (any combination of
+## --simplicial-cones and --binary-cones).  Each polytope is split, and the
+## volume and the integral of a polynomial are computed for every piece with
+## --cone-decompose.  Then we check that:
+##
+##  - the pieces overlap only in their cut facets, which have no volume, so
+##    their values must add up to those of the whole polytope, computed with
+##    --triangulate;
+##  - splitting along the same cuts in the reverse order must give the same
+##    pieces, so every piece must have the same values either way;
+##  - when the input is a LattE H-representation, each piece is also computed
+##    on its own for checking, from the input with one inequality added per cut;
+##  - with --simplicial-cones and text output, every cone must have as many
+##    rays as the dimension and a nonzero determinant.
+
+## Environment variables:
+##  MAXRUNTIME -- Problems with a larger time limit are skipped.
+##  USE_INSTALLED_BINARY -- Set if we should use the installed binaries instead of the $builddir ones.
+
+use File::Path;
+use Math::BigRat;
+
+# FILENAME::INPUT-OPTIONS::CUTS::POLYNOMIAL::TIME-LIMIT
+# CUTS are AXIS,VALUE pairs separated by `;'.  No INPUT-OPTIONS means a LattE
+# H-representation.
+my @problems = (
+   # 2-dimensional.
+   "example1::::1,1/2::[[1,[2,0]],[3,[0,1]]]::1",
+   # A simplex with rational vertices; x_3 = -2/7 goes through a vertex with
+   # one neighbour below and two above.
+   "hickerson/hickerson-7::::1,0;3,-2/7::[[1,[1,1,1]],[1,[2,0,0]]]::2",
+   # A simple polytope with rational vertices, cut through some of them.
+   "yoshida/tru_cube_latte::::1,1/2;2,1/3;3,2/3::[[1,[2,0,1]],[2,[0,1,0]]]::5",
+   # A V-representation, cut twice along one axis, both times through a vertex
+   # with neighbours on either side.
+   "random-simplex/random-simplex-dim3-digits2-1.vrep::--vrep::1,36;1,70::[[1,[1,0,0]],[1,[0,0,2]]]::2",
+   # The last cut is a facet, so no piece is cut by it.
+   "cubes/cube_4.ine::--cdd::1,0;2,1/2;3,-1/3;4,1::[[1,[2,2,0,0]],[3,[0,0,2,1]],[1,[1,0,0,0]]]::5",
+   # Non-simple, H-representation; x_2 = 0 goes through vertices.
+   "24_cell::::1,1/2;2,0;3,1/3::[[1,[2,4,0,0]],[3,[6,4,2,0]],[-1,[0,0,0,3]]]::10",
+   # Non-simple, V-representation; the third cut goes through a point of the
+   # second cut's facet that is not a vertex, which used to be taken for one.
+   "crosspolytope/cross-polytope-4.vrep::--vrep::2,1/2;1,0;3,0::[[1,[2,0,0,1]],[2,[0,1,1,0]],[1,[0,0,0,2]]]::10"
+);
+
+if ($ENV{MAXRUNTIME}) {
+    $MAXRUNTIME = $ENV{MAXRUNTIME}
+}
+else {
+    $MAXRUNTIME = 720;
+}
+
+chop($LATTEDIR = `cd \`dirname $0\`; cd ../..; pwd`);
+$SPLIT_OPTIONS = defined($ARGV[0]) ? $ARGV[0] : "";
+$SIMPLICIAL = ($SPLIT_OPTIONS =~ m/--simplicial-cones/);
+$BINARY = ($SPLIT_OPTIONS =~ m/--binary-cones/);
+
+$EXAMPLESDIR = "@abs_top_srcdir@/EXAMPLES";
+chop($DATE = `/bin/date +%Y-%m-%d`);
+chop($HOSTNAME = `hostname`);
+$LOGNAME = "log-$DATE-hyperplane-split $SPLIT_OPTIONS-pid$$\@$HOSTNAME";
+$LOGNAME =~ s![ /]!_!g;
+$LOGDIR = "results/$LOGNAME";
+
+print "Logging to '$LOGDIR/log'\n";
+
+mkpath($LOGDIR) or die;
+chdir($LOGDIR) or die;
+
+if ($ENV{USE_INSTALLED_BINARY}) {
+    $SPLIT = "@prefix@/bin/hyperplane-split";
+    $INTEGRATE = "@prefix@/bin/integrate";
+}
+else {
+    $SPLIT = "$LATTEDIR/code/hyperplane-split/hyperplane-split";
+    $INTEGRATE = "$LATTEDIR/code/latte/integrate";
+}
+
+open SUMMARY, ">summary" or die;
+print SUMMARY "Running hyperplane-split $SPLIT_OPTIONS with time limit ", $MAXRUNTIME, "\n";
+
+if ($ARGV[1]) {
+    @problems = split(' ', $ARGV[1]);
+}
+
+# Run COMMAND, logging its output, and return the value of its last
+# "Answer:" line, or undef if it failed.
+sub answer {
+    my ($command) = @_;
+    my $output = `$command 2>&1`;
+    my $status = $?;
+    open LOG, ">>log" or die;
+    print LOG "\$ $command\n$output\n";
+    close LOG;
+    return undef if $status != 0;
+    my @answers = ($output =~ m/^\s*Answer:\s*(\S+)\s*$/mg);
+    return @answers ? $answers[-1] : undef;
+}
+
+# Split INPUT along CUTS (a list of AXIS,VALUE) into DIRECTORY.  Returns an
+# error message, or the manifest's dimension and a hash from the signs of
+# each piece, listed in the order of CUTS, to its file.
+sub split_polytope {
+    my ($input, $input_options, $directory, @cuts) = @_;
+    my $cut_options = join(" ", map { "--cut=$_" } @cuts);
+    my $status = system("$SPLIT $SPLIT_OPTIONS $input_options $cut_options"
+                        . " --output-dir=$directory $input >> log 2>&1");
+    return ("hyperplane-split failed with status $status") if $status != 0;
+    open MANIFEST, "<$directory/manifest.json" or return ("no manifest");
+    my $manifest = join("", <MANIFEST>);
+    close MANIFEST;
+    my $simplicial = $SIMPLICIAL ? "true" : "false";
+    my $encoding = $BINARY ? "binary" : "text";
+    return ("manifest does not say \"simplicial\": $simplicial")
+        unless $manifest =~ m/"simplicial":\s*$simplicial/;
+    return ("manifest does not say \"encoding\": \"$encoding\"")
+        unless $manifest =~ m/"encoding":\s*"$encoding"/;
+    my ($dimension) = ($manifest =~ m/"dimension":\s*(\d+)/);
+    my %pieces = ();
+    while ($manifest =~ m/"file":\s*"([^"]+)",\s*"signs":\s*\[([^\]]*)\]/g) {
+        my ($file, $signs) = ($1, $2);
+        $signs =~ s/[",\s]//g;
+        $pieces{$signs} = "$directory/$file";
+    }
+    return ("no pieces") unless %pieces;
+    return ("", $dimension, %pieces);
+}
+
+# The volume and integral of a cone file, or undef.
+sub piece_values {
+    my ($file, $monomials) = @_;
+    return (answer("$INTEGRATE --valuation=volume --cone-decompose --input-vertex-cones=$file"),
+            answer("$INTEGRATE --valuation=integrate --cone-decompose --monomials=$monomials"
+                   . " --input-vertex-cones=$file"));
+}
+
+# Write to FILE the LattE H-representation INPUT with, for each cut, the
+# inequality putting the piece on the side given by SIGNS.
+sub write_piece_hrep {
+    my ($input, $file, $signs, @cuts) = @_;
+    open INPUT, "<$input" or die;
+    my @lines = grep { m/\S/ } <INPUT>;
+    close INPUT;
+    my ($rows, $columns) = split(' ', shift @lines);
+    my @matrix = splice(@lines, 0, $rows);
+    for (my $c = 0; $c < scalar(@cuts); $c++) {
+        my ($axis, $value) = split(',', $cuts[$c]);
+        $value = Math::BigRat->new($value);
+        my @row = (0) x $columns;
+        my $side = substr($signs, $c, 1) eq "-" ? 1 : -1;
+        $row[0] = $side * $value->numerator();
+        $row[$axis] = -$side * $value->denominator();
+        push @matrix, join(" ", @row) . "\n";
+    }
+    open PIECE, ">$file" or die;
+    print PIECE scalar(@matrix), " $columns\n", @matrix, @lines;
+    close PIECE;
+}
+
+# The reasons, if any, why a text piece file breaks the --simplicial-cones
+# contract: a cone without DIMENSION rays, or without a determinant.
+sub simplicial_problems {
+    my ($file, $dimension) = @_;
+    open PIECE, "<$file" or return "cannot open $file";
+    my $text = join("", <PIECE>);
+    close PIECE;
+    my @problems = ();
+    foreach my $block (split(/^Cone\.$/m, $text)) {
+        next unless $block =~ m/Extreme rays:\n(.*?)^Determinant:(-?\d+)$/ms;
+        my ($rays, $determinant) = ($1, $2);
+        my $count = () = ($rays =~ m/^\[/mg);
+        push @problems, "a cone has $count rays" if $count != $dimension;
+        push @problems, "a cone has no determinant" if $determinant == 0;
+    }
+    return @problems ? join(", ", @problems) : "";
+}
+
+$num_errors = 0;
+$num_problem = 0;
+
+foreach $problem (@problems)
+{
+    my ($file_name, $input_options, $cuts, $polynomial, $time_limit) = split('::', $problem);
+    $num_problem++;
+    print "$file_name ($SPLIT_OPTIONS): \t";
+    print SUMMARY "$file_name ($SPLIT_OPTIONS): \t";
+    if ($time_limit && ($time_limit > $MAXRUNTIME)) {
+        print "Skipped.\n";
+        print SUMMARY "Skipped.\n";
+        next;
+    }
+
+    my $input = "$EXAMPLESDIR/$file_name";
+    my @cuts = split(';', $cuts);
+    my $monomials = "polynomial-$num_problem";
+    open POLYNOMIAL, ">$monomials" or die;
+    print POLYNOMIAL "$polynomial\n";
+    close POLYNOMIAL;
+
+    my @errors = ();
+    my ($error, $dimension, %pieces) = split_polytope($input, $input_options,
+                                                      "pieces-$num_problem", @cuts);
+    push @errors, $error if $error ne "";
+    my ($reverse_error, $reverse_dimension, %reverse_pieces) =
+        split_polytope($input, $input_options, "reverse-pieces-$num_problem", reverse(@cuts));
+    push @errors, "in reverse order, $reverse_error" if $reverse_error ne "";
+
+    my @whole = ();
+    if (!@errors) {
+        @whole = (answer("$INTEGRATE --valuation=volume --triangulate $input_options $input"),
+                  answer("$INTEGRATE --valuation=integrate --triangulate --monomials=$monomials"
+                         . " $input_options $input"));
+        push @errors, "no values for the whole polytope" if grep { !defined } @whole;
+    }
+
+    my @sum = (Math::BigRat->new(0), Math::BigRat->new(0));
+    my @kinds = ("volume", "integral");
+    if (!@errors) {
+        my $count = 0;
+        foreach my $signs (sort keys %pieces) {
+            if ($SIMPLICIAL && !$BINARY) {
+                my $reasons = simplicial_problems($pieces{$signs}, $dimension);
+                push @errors, "piece $signs: $reasons" if $reasons ne "";
+            }
+            my @values = piece_values($pieces{$signs}, $monomials);
+            if (grep { !defined } @values) {
+                push @errors, "no values for piece $signs";
+                next;
+            }
+            $sum[$_] += Math::BigRat->new($values[$_]) for (0, 1);
+
+            my $reverse_signs = reverse($signs);
+            if (!defined $reverse_pieces{$reverse_signs}) {
+                push @errors, "piece $signs is missing in reverse order";
+            } else {
+                my @reverse_values = piece_values($reverse_pieces{$reverse_signs}, $monomials);
+                for (0, 1) {
+                    push @errors, "piece $signs has $kinds[$_] $values[$_], but "
+                        . (defined $reverse_values[$_] ? $reverse_values[$_] : "none")
+                        . " in reverse order"
+                        if !defined $reverse_values[$_] || $reverse_values[$_] ne $values[$_];
+                }
+            }
+
+            if ($input_options eq "") {
+                my $hrep = "piece-$num_problem-$count.hrep";
+                write_piece_hrep($input, $hrep, $signs, @cuts);
+                my @truth = (answer("$INTEGRATE --valuation=volume --triangulate $hrep"),
+                             answer("$INTEGRATE --valuation=integrate --triangulate"
+                                    . " --monomials=$monomials $hrep"));
+                for (0, 1) {
+                    push @errors, "piece $signs has $kinds[$_] $values[$_], but "
+                        . (defined $truth[$_] ? $truth[$_] : "none") . " on its own"
+                        if !defined $truth[$_] || $truth[$_] ne $values[$_];
+                }
+            }
+
+            $count++;
+        }
+        push @errors, scalar(keys %reverse_pieces) . " pieces in reverse order, "
+            . scalar(keys %pieces) . " otherwise"
+            if scalar(keys %reverse_pieces) != scalar(keys %pieces);
+        for (0, 1) {
+            push @errors, "pieces add up to $kinds[$_] $sum[$_], whole is $whole[$_]"
+                if $sum[$_]->bcmp(Math::BigRat->new($whole[$_])) != 0;
+        }
+    }
+
+    if (@errors) {
+        print "##### WRONG ##### ", join("; ", @errors), "\n";
+        print SUMMARY "WRONG: ", join("; ", @errors), "\n";
+        $num_errors++;
+    }
+    else {
+        my $checks = ($input_options eq "") ? "sum, order, pieces" : "sum, order";
+        print scalar(keys %pieces), " pieces, volume $whole[0], integral $whole[1] ($checks): GOOD\n";
+        print SUMMARY scalar(keys %pieces), " pieces, volume $whole[0], integral $whole[1] ($checks): GOOD\n";
+    }
+}
+
+if ($num_errors > 0) {
+    exit(1);
+}

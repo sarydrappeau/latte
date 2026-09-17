@@ -4,7 +4,7 @@ MAXRUNTIME=10
 
 TESTS_ENVIRONMENT=env MAXRUNTIME=$(MAXRUNTIME)
 
-BUILT_SOURCES = test.pl test-interactive-integrands.pl
+BUILT_SOURCES = test.pl test-interactive-integrands.pl test-hyperplane-split.pl
 
 TESTS =
 
@@ -13,7 +13,8 @@ TESTS +=					\
 	test-default.sh				\
 	test-irr-exp-maxdet1000.sh		\
 	test-allprimal-exp-maxdet1000.sh	\
-	test-interactive-integrands.sh
+	test-interactive-integrands.sh		\
+	test-hyperplane-split.sh
 
 #### Using 4ti2 is actually the new default, no need to test it separately.
 ## if HAVE_FORTYTWO_LIB
