@@ -62,12 +62,17 @@ struct CellEdge
    cached here because a cut that misses the cell leaves it valid.  It is what
    tells where the cut creates new vertices; it is never written to disk.
 
+   SIMPLICES is empty unless the cell has been triangulated (triangulateCell).
+   Entry i is then a list of simplicial cones, each carrying its determinant,
+   triangulating the tangent cone of vertex i in CONES.
+
    SIGNS records, for each cut applied so far, whether this cell is on the
    `<=' side (-1) or the `>=' side (+1). */
 struct SplitCell
 {
 	listCone *cones;
 	std::vector<CellEdge> edges;
+	std::vector<listCone *> simplices;
 	std::vector<int> signs;
 
 	SplitCell() : cones(NULL) {}
@@ -107,6 +112,11 @@ void freeSplitCell(SplitCell &cell);
    edge. splitCell never produces one. */
 void ensureCellEdges(SplitCell &cell, int numOfVars);
 
+/* Fill CELL.SIMPLICES, unless it is already filled: a simplicial vertex cone is
+   copied, any other is triangulated by the backend PARAMS selects.  Every later
+   split keeps the cell triangulated. */
+void triangulateCell(SplitCell &cell, int numOfVars, BarvinokParameters *params);
+
 /* Split CELL along `x_[cut.axis] = cut.value'.
 
    LOWER receives `CELL & {x_axis <= value}' and UPPER receives
@@ -122,6 +132,11 @@ void ensureCellEdges(SplitCell &cell, int numOfVars);
    projecting the endpoint's rays along the edge into the hyperplane (see
    crossingCones), and vertices lying on the hyperplane have their cone
    intersected with the halfspace through its facet representation.
+
+   A triangulated CELL gives triangulated halves: the simplicial cones
+   of a vertex are carried over as-is if we can (cone entirely on one
+   half-space, or cut through an edge), and if not it is triangulated
+   after cutting.
 
    CELL is not modified as a cell, but its cached rays and edges are filled in
    if they were missing. */

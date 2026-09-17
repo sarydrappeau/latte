@@ -21,8 +21,10 @@
 #include <cassert>
 
 #include "HyperplaneSplit.h"
+#include "LattException.h"
 #include "dual.h"
 #include "ramon.h"
+#include "triangulation/triangulate.h"
 
 using namespace std;
 
@@ -132,6 +134,9 @@ void freeSplitCell(SplitCell &cell)
 	freeListCone(cell.cones);
 	cell.cones = NULL;
 	cell.edges.clear();
+	for (size_t i = 0; i < cell.simplices.size(); i++)
+		freeListCone(cell.simplices[i]);
+	cell.simplices.clear();
 }
 
 /* ----------------------------------------------------------------- */
@@ -427,6 +432,90 @@ static void crossingCones(const vector<vec_ZZ> &rays, size_t j,
 
 /* ----------------------------------------------------------------- */
 
+/* Do U and V point the same way? */
+static bool sameDirection(const vec_ZZ &u, const vec_ZZ &v)
+{
+	int i = 0;
+	while (i < u.length() && IsZero(u[i]))
+		i++;
+	if (i == u.length() || sign(u[i]) != sign(v[i]))
+		return false;
+	for (int k = 0; k < u.length(); k++)
+		if (u[k] * v[i] != v[k] * u[i])
+			return false;
+	return true;
+}
+
+/* Simplicial cones with vertex VERTEX triangulating cone(RAYS), each carrying
+   its determinant. */
+static listCone *triangulateRays(const vector<RationalNTL> &vertex,
+		const vector<vec_ZZ> &rays, int numOfVars, BarvinokParameters *params)
+{
+	const ZZ unknownDet;
+	listCone *cone = makeCone(vertex, rays, numOfVars, unknownDet);
+	if ((int) rays.size() == numOfVars)
+		return cone;
+	CollectingConeConsumer simplices;
+	triangulateCone(cone, numOfVars, params, simplices);
+	freeCone(cone);
+	ensureConeDeterminants(simplices.Collected_Cones, numOfVars);
+	return simplices.Collected_Cones;
+}
+
+/* The simplicial cones SIMPLICES, all with vertex VERTEX, intersected with
+   { u : sign * u_axis <= 0 } and triangulated again.  A simplicial cone lying on
+   the other side meets the halfspace in a face only, and is dropped. */
+static listCone *cutSimplices(const vector<RationalNTL> &vertex,
+		const listCone *simplices, int axis, int sign, int numOfVars,
+		BarvinokParameters *params)
+{
+	listCone *result = NULL;
+	listCone **tail = &result;
+	for (const listCone *s = simplices; s; s = s->rest)
+	{
+		vector<vec_ZZ> rays = rayVector(s);
+		bool inside = false, outside = false;
+		for (size_t k = 0; k < rays.size(); k++)
+		{
+			int a = sign * NTL::sign(rays[k][axis]);
+			if (a < 0)
+				inside = true;
+			else if (a > 0)
+				outside = true;
+		}
+		if (!inside)
+			continue;
+		*tail = outside ? triangulateRays(vertex, cutSimplicialConeByHalfspace(
+				rays, axis, sign, numOfVars), numOfVars, params) : copyCone(s);
+		while (*tail)
+			tail = &(*tail)->rest;
+	}
+	return result;
+}
+
+void triangulateCell(SplitCell &cell, int numOfVars, BarvinokParameters *params)
+{
+	if (!cell.simplices.empty())
+		return;
+	ensureRays(cell.cones, numOfVars, params);
+	for (listCone *cone = cell.cones; cone; cone = cone->rest)
+	{
+		listCone *simplices;
+		if (lengthListVector(cone->rays) == numOfVars)
+			simplices = copyCone(cone);
+		else
+		{
+			CollectingConeConsumer collected;
+			triangulateCone(cone, numOfVars, params, collected);
+			simplices = collected.Collected_Cones;
+		}
+		ensureConeDeterminants(simplices, numOfVars);
+		cell.simplices.push_back(simplices);
+	}
+}
+
+/* ----------------------------------------------------------------- */
+
 void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 		BarvinokParameters *params, SplitCell &lower, SplitCell &upper)
 {
@@ -464,8 +553,12 @@ void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 			tail = &(*tail)->rest;
 		}
 		survivor.edges = cell.edges;
+		for (size_t i = 0; i < cell.simplices.size(); i++)
+			survivor.simplices.push_back(copyListCone(cell.simplices[i]));
 		return;
 	}
+
+	const bool triangulated = !cell.simplices.empty();
 
 	ensureCellEdges(cell, numOfVars);
 
@@ -511,11 +604,15 @@ void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 		{
 			*lowerTail = copyCone(cones[i]);
 			lowerTail = &(*lowerTail)->rest;
+			if (triangulated)
+				lower.simplices.push_back(copyListCone(cell.simplices[i]));
 		}
 		else if (side > 0)
 		{
 			*upperTail = copyCone(cones[i]);
 			upperTail = &(*upperTail)->rest;
+			if (triangulated)
+				upper.simplices.push_back(copyListCone(cell.simplices[i]));
 		}
 		else
 		{
@@ -526,6 +623,14 @@ void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 			*upperTail = makeCone(v, cutConeByHalfspace(cones[i], rays, axis,
 						-1, numOfVars, params), numOfVars, unknownDet);
 			upperTail = &(*upperTail)->rest;
+
+			if (triangulated)
+			{
+				lower.simplices.push_back(cutSimplices(v, cell.simplices[i], axis,
+						1, numOfVars, params));
+				upper.simplices.push_back(cutSimplices(v, cell.simplices[i], axis,
+						-1, numOfVars, params));
+			}
 		}
 	}
 
@@ -562,6 +667,40 @@ void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 		lowerTail = &(*lowerTail)->rest;
 		*upperTail = makeCone(p, upperRays, numOfVars, upperDet);
 		upperTail = &(*upperTail)->rest;
+
+		if (!triangulated)
+			continue;
+
+		/* The simplicial cones containing the edge cover the tangent cone near
+		   it, so crossing each of them triangulates the cones at P. */
+		listCone *lowerSimplices = NULL, *upperSimplices = NULL;
+		listCone **lowerSimplex = &lowerSimplices, **upperSimplex = &upperSimplices;
+		for (const listCone *s = cell.simplices[edge.from]; s; s = s->rest)
+		{
+			vector<vec_ZZ> sRays = rayVector(s);
+			size_t k = 0;
+			while (k < sRays.size() && !sameDirection(sRays[k], ray))
+				k++;
+			if (k == sRays.size())
+				continue;
+
+			vector<bool> others(sRays.size(), true);
+			others[k] = false;
+			vector<vec_ZZ> sLowerRays, sUpperRays;
+			ZZ sLowerDet, sUpperDet;
+			crossingCones(sRays, k, others, axis, numOfVars, s->determinant,
+					sLowerRays, sUpperRays, sLowerDet, sUpperDet);
+
+			*lowerSimplex = makeCone(p, sLowerRays, numOfVars, sLowerDet);
+			lowerSimplex = &(*lowerSimplex)->rest;
+			*upperSimplex = makeCone(p, sUpperRays, numOfVars, sUpperDet);
+			upperSimplex = &(*upperSimplex)->rest;
+		}
+		if (lowerSimplices == NULL)
+			THROW_LATTE_MSG(LattException::bug_Unknown, 1,
+					"splitCell: no simplicial cone contains the edge ray");
+		lower.simplices.push_back(lowerSimplices);
+		upper.simplices.push_back(upperSimplices);
 	}
 }
 
@@ -579,6 +718,7 @@ void splitCellRepeatedly(SplitCell &cell, const vector<PolytopeCut> &cuts,
 	current.push_back(cell);
 	cell.cones = NULL; /* ownership moved into `current' */
 	cell.edges.clear();
+	cell.simplices.clear();
 
 	for (size_t c = 0; c < cuts.size(); c++)
 	{
