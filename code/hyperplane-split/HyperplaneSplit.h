@@ -100,16 +100,15 @@ int cellSideOfCut(const SplitCell &cell, const PolytopeCut &cut);
 /* Release everything owned by CELL. */
 void freeSplitCell(SplitCell &cell);
 
-/* Fill CELL.EDGES, unless it is already filled.
+/* Fill CELL.EDGES, unless it is already filled, ordered by FROM then RAY.
 
-   An extreme ray of the tangent cone at a vertex v runs along an edge, and for
-   a bounded polytope exactly one vertex lies on the open ray `v + t*r, t > 0':
-   two would put the nearer one inside a segment of the cell, where it could not
-   be extreme.  So the far endpoint is found by iterating over vertices and rays.
+   An extreme ray of the tangent cone at a vertex runs along an edge, and the
+   line of an edge meets the cell in that edge only.  So each (vertex, ray) pair
+   is filed under the line it spans, and an edge is a line holding exactly two
+   pairs, one per endpoint, whose rays point at each other.
 
-   This relies on every ray being extreme.  A redundant ray may point through
-   the interior of a face straight at another vertex, and would be taken for an
-   edge. splitCell never produces one. */
+   This relies on every ray being extreme, so make sure splitCell
+   never produces a redundant one. */
 void ensureCellEdges(SplitCell &cell, int numOfVars);
 
 /* Fill CELL.SIMPLICES, unless it is already filled: a simplicial vertex cone is

@@ -18,7 +18,9 @@
    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.
 */
 
+#include <algorithm>
 #include <cassert>
+#include <map>
 
 #include "HyperplaneSplit.h"
 #include "LattException.h"
@@ -141,31 +143,48 @@ void freeSplitCell(SplitCell &cell)
 
 /* ----------------------------------------------------------------- */
 
-/* Is W == V + t*RAY for some t > 0? */
-static bool liesOnRay(const vector<RationalNTL> &v,
-		const vector<RationalNTL> &w, const vec_ZZ &ray, int numOfVars)
+/* The line through V along RAY, as a key shared by every point of the line and
+   by both orientations of RAY: the primitive direction with its first nonzero
+   entry k made positive, then V slid along the line to x_k = 0.  ORIENTATION
+   receives the sign taken off the direction. */
+static vector<ZZ> lineKey(const vector<RationalNTL> &v, const vec_ZZ &ray,
+		int numOfVars, int &orientation)
 {
-	RationalNTL t;
-	bool haveT = false;
+	vec_ZZ direction = ray;
+	makePrimitive(direction);
+	int k = 0;
+	while (IsZero(direction[k]))
+		k++;
+	orientation = sign(direction[k]);
+	if (orientation < 0)
+		direction = -direction;
+
+	vector<ZZ> key;
+	for (int i = 0; i < numOfVars; i++)
+		key.push_back(direction[i]);
+	RationalNTL t = v[k] / RationalNTL(direction[k], ZZ(INIT_VAL, 1));
 	for (int i = 0; i < numOfVars; i++)
 	{
-		RationalNTL delta = w[i] - v[i];
-		if (ray[i] == 0)
-		{
-			if (!(delta == RationalNTL()))
-				return false;
-			continue;
-		}
-		RationalNTL ti = delta / RationalNTL(ray[i], ZZ(INIT_VAL, 1));
-		if (!haveT)
-		{
-			t = ti;
-			haveT = true;
-		}
-		else if (!(ti == t))
-			return false;
+		RationalNTL x = v[i] - t * RationalNTL(direction[i], ZZ(INIT_VAL, 1));
+		key.push_back(x.getNumerator());
+		key.push_back(x.getDenominator());
 	}
-	return haveT && sign(t) > 0;
+	return key;
+}
+
+/* One end of a line: a vertex, one of its rays, and that ray's orientation. */
+struct LineEnd
+{
+	int vertex;
+	int ray;
+	int orientation;
+
+	LineEnd(int v, int r, int o) : vertex(v), ray(r), orientation(o) {}
+};
+
+static bool edgeBefore(const CellEdge &a, const CellEdge &b)
+{
+	return a.from < b.from || (a.from == b.from && a.ray < b.ray);
 }
 
 void ensureCellEdges(SplitCell &cell, int numOfVars)
@@ -181,16 +200,35 @@ void ensureCellEdges(SplitCell &cell, int numOfVars)
 		rays.push_back(rayVector(cone));
 	}
 
-	/* Both endpoints of an edge carry its direction as an extreme ray, so
-	   looking only forward still finds every edge, once. */
+	map<vector<ZZ>, vector<LineEnd> > lines;
 	for (size_t i = 0; i < vertices.size(); i++)
 		for (size_t j = 0; j < rays[i].size(); j++)
-			for (size_t k = i + 1; k < vertices.size(); k++)
-				if (liesOnRay(vertices[i], vertices[k], rays[i][j], numOfVars))
-				{
-					cell.edges.push_back(CellEdge((int) i, (int) k, (int) j));
-					break; /* at most one vertex lies on a ray */
-				}
+		{
+			int orientation;
+			vector<ZZ> key = lineKey(vertices[i], rays[i][j], numOfVars,
+					orientation);
+			lines[key].push_back(LineEnd((int) i, (int) j, orientation));
+		}
+
+	/* The line of an edge meets the cell in that edge only, so it holds exactly
+	   its two endpoints, whose rays point at each other. */
+	for (map<vector<ZZ>, vector<LineEnd> >::const_iterator line = lines.begin();
+			line != lines.end(); ++line)
+	{
+		const vector<LineEnd> &ends = line->second;
+		if (ends.size() != 2 || ends[0].orientation == ends[1].orientation)
+			continue;
+		const LineEnd &from = ends[0].vertex < ends[1].vertex ? ends[0] : ends[1];
+		const LineEnd &to = ends[0].vertex < ends[1].vertex ? ends[1] : ends[0];
+		const vec_ZZ &ray = rays[from.vertex][from.ray];
+		int k = 0;
+		while (IsZero(ray[k]))
+			k++;
+		if (sign(vertices[to.vertex][k] - vertices[from.vertex][k]) != sign(ray[k]))
+			continue;
+		cell.edges.push_back(CellEdge(from.vertex, to.vertex, from.ray));
+	}
+	sort(cell.edges.begin(), cell.edges.end(), edgeBefore);
 }
 
 /* ----------------------------------------------------------------- */
