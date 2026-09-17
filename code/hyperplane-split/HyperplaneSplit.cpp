@@ -316,14 +316,47 @@ static vector<vec_ZZ> cutConeByHalfspace(listCone *cone,
 
 /* ----------------------------------------------------------------- */
 
+/* Which of RAYS, the extreme rays of CONE, span a 2-face of CONE together with
+   ray J.  In a simplicial cone every pair does.  Otherwise two extreme rays are
+   adjacent exactly when no third one lies on every facet containing both. */
+static vector<bool> raysAdjacentTo(listCone *cone, const vector<vec_ZZ> &rays,
+		size_t j, int numOfVars, BarvinokParameters *params)
+{
+	vector<bool> adjacent(rays.size(), true);
+	adjacent[j] = false;
+	if ((int) rays.size() == numOfVars)
+		return adjacent;
+
+	ensureFacets(cone, numOfVars, params);
+	vector<vector<bool> > onFacet(rays.size());
+	for (size_t m = 0; m < rays.size(); m++)
+		for (listVector *f = cone->facets; f; f = f->rest)
+			onFacet[m].push_back(IsZero(rays[m] * f->first));
+
+	for (size_t m = 0; m < rays.size(); m++)
+		for (size_t k = 0; k < rays.size() && adjacent[m] && m != j; k++)
+		{
+			if (k == j || k == m)
+				continue;
+			bool onShared = true;
+			for (size_t f = 0; f < onFacet[k].size() && onShared; f++)
+				if (onFacet[j][f] && onFacet[m][f] && !onFacet[k][f])
+					onShared = false;
+			if (onShared)
+				adjacent[m] = false;
+		}
+	return adjacent;
+}
+
 /* Return the rays and determinants of the two tangent cones at a
    point P interior to the edge `v + t*rays[j]'.  The tangent cone of
    the cell at P is T_v + R*r_j (T_v is the tangent cone at v, and R =
    real numbers). To compute the cut by the hyperplane, we project
-   every other ray along r_j into the hyperplane:
+   along r_j into the hyperplane every ray ADJACENT to it (see
+   raysAdjacentTo):
 
        eps      = sign((r_j)_axis)
-       w_{j,m}  = eps * ( (r_j)_axis * r_m  -  (r_m)_axis * r_j )     m != j
+       w_{j,m}  = eps * ( (r_j)_axis * r_m  -  (r_m)_axis * r_j )     m adjacent to j
           (thus w_{j,m} is colinear to the projection of r_m parallel to r_j)
        T_p Q_lo = cone( -eps*r_j, { w_{j,m} } )
        T_p Q_hi = cone( +eps*r_j, { w_{j,m} } )
@@ -342,8 +375,9 @@ static vector<vec_ZZ> cutConeByHalfspace(listCone *cone,
    the (-1)^j being the cost of moving row j to the front, and the upper cone
    differing from the lower one only in the sign of its first row.  makePrimitive
    then divides each row by its gcd, hence the division by their product. */
-static void crossingCones(const vector<vec_ZZ> &rays, size_t j, int axis,
-		int numOfVars, const ZZ &sourceDet, vector<vec_ZZ> &lowerRays,
+static void crossingCones(const vector<vec_ZZ> &rays, size_t j,
+		const vector<bool> &adjacent, int axis, int numOfVars,
+		const ZZ &sourceDet, vector<vec_ZZ> &lowerRays,
 		vector<vec_ZZ> &upperRays, ZZ &lowerDet, ZZ &upperDet)
 {
 	const vec_ZZ &rj = rays[j];
@@ -364,7 +398,7 @@ static void crossingCones(const vector<vec_ZZ> &rays, size_t j, int axis,
 
 	for (size_t m = 0; m < rays.size(); m++)
 	{
-		if (m == j)
+		if (!adjacent[m])
 			continue;
 		vec_ZZ w;
 		w.SetLength(numOfVars);
@@ -518,7 +552,9 @@ void splitCell(SplitCell &cell, const PolytopeCut &cut, int numOfVars,
 
 		vector<vec_ZZ> lowerRays, upperRays;
 		ZZ lowerDet, upperDet;
-		crossingCones(rays, edge.ray, axis, numOfVars,
+		vector<bool> adjacent = raysAdjacentTo(cones[edge.from], rays, edge.ray,
+				numOfVars, params);
+		crossingCones(rays, edge.ray, adjacent, axis, numOfVars,
 				cones[edge.from]->determinant, lowerRays, upperRays, lowerDet,
 				upperDet);
 

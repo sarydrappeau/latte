@@ -100,13 +100,11 @@ void freeSplitCell(SplitCell &cell);
    An extreme ray of the tangent cone at a vertex v runs along an edge, and for
    a bounded polytope exactly one vertex lies on the open ray `v + t*r, t > 0':
    two would put the nearer one inside a segment of the cell, where it could not
-   be extreme.  So the far endpoint is found by scanning the vertices, with no
-   inequalities and no arithmetic beyond comparing rationals.
+   be extreme.  So the far endpoint is found by iterating over vertices and rays.
 
-   A ray carrying no vertex is not an edge.  That happens only for the redundant
-   generators crossingCones can produce, and dropping them here is what keeps
-   them from being mistaken for edges; on a bounded cell it never hides an
-   unbounded direction, which the driver has already refused. */
+   This relies on every ray being extreme.  A redundant ray may point through
+   the interior of a face straight at another vertex, and would be taken for an
+   edge. splitCell never produces one. */
 void ensureCellEdges(SplitCell &cell, int numOfVars);
 
 /* Split CELL along `x_[cut.axis] = cut.value'.
